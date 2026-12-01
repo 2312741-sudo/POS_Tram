@@ -99,7 +99,7 @@ export interface CopyPlan {
 }
 
 const IMAGE_FIELDS = ["imageBase64", "imageResourceName", "imageUrl", "image"];
-const OPTION_FIELDS = ["sizes", "allowedToppings", "hasIceSugarOptions"];
+const OPTION_FIELDS = ["allowedToppings", "hasIceSugarOptions"];
 
 /** Chuẩn hóa tên để so khớp: bỏ dấu tiếng Việt, đ→d, thường hóa, gộp khoảng trắng/ký tự lạ */
 export function normalizeName(s: unknown): string {
@@ -342,6 +342,7 @@ export function buildCopyPlan(input: BuildPlanInput): CopyPlan {
     const out: RawNode = { ...node };
     delete out.storeCode;
     delete out.storeName;
+    delete out.sizes; // đã bỏ tính năng size món: món chép sang không mang size
     if (!opt.copyImages) for (const f of IMAGE_FIELDS) delete out[f];
     if (!opt.copyOptions) for (const f of OPTION_FIELDS) delete out[f];
     out.id = targetId;

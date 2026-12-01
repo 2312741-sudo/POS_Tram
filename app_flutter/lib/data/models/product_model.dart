@@ -165,7 +165,7 @@ class ProductModel {
     if (soldOutAt != null) 'soldOutAt': soldOutAt,
     if (soldOutBy != null) 'soldOutBy': soldOutBy,
     if (soldOutUntil != null) 'soldOutUntil': soldOutUntil,
-    if (sizes.isNotEmpty) 'sizes': sizes,
+    // Không ghi size (đã bỏ tính năng size món) — món lưu / tạo mới không mang size
     if (allowedToppings.isNotEmpty) 'allowedToppings': allowedToppings,
     'hasIceSugarOptions': hasIceSugarOptions,
     'isTopping': isTopping,

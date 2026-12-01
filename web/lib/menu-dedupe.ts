@@ -84,8 +84,7 @@ export function planMenuDedupe(productsRaw: unknown, catalogItemsRaw: unknown): 
       return (
         (p.linkedStock ? 8 : 0) +
         (realCategory(p.category) ? 4 : 0) +
-        (hasList(e.raw.toppingGroupIds) || hasList(e.raw.noteGroupIds) ? 2 : 0) +
-        (hasList(e.raw.sizes) ? 1 : 0)
+        (hasList(e.raw.toppingGroupIds) || hasList(e.raw.noteGroupIds) ? 2 : 0)
       );
     };
     const sorted = [...list].sort((a, b) => score(b) - score(a) || a.key.localeCompare(b.key));
@@ -94,7 +93,7 @@ export function planMenuDedupe(productsRaw: unknown, catalogItemsRaw: unknown): 
     const k = keepE.raw;
     for (const r of rest.map((e) => e.raw)) {
       if (!realCategory(k.category) && !("category" in patch) && realCategory(r.category)) patch.category = r.category;
-      for (const f of ["toppingGroupIds", "noteGroupIds", "sizes", "allowedToppings"]) {
+      for (const f of ["toppingGroupIds", "noteGroupIds", "allowedToppings"]) { // không chép size (đã bỏ size món)
         if (!hasList(k[f]) && !(f in patch) && hasList(r[f])) patch[f] = r[f];
       }
       if (k.isTopping !== true && r.isTopping === true && !("isTopping" in patch)) patch.isTopping = true;

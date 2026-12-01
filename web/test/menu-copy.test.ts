@@ -40,7 +40,9 @@ describe("kế hoạch sao chép: đích trống", () => {
   it("giữ id/khóa nguồn khi đích trống và tạo đủ nhóm + ghi chú", () => {
     expect(plan.counts).toMatchObject({ create: 3, skip: 0, overwrite: 0, duplicate: 0, categories: 3, notes: 2 });
     expect(plan.idMap).toEqual({ "1": 1, "2": 2, "3": 3 });
-    expect(plan.updates["products/Cà phê sữa"]).toMatchObject({ id: 1, price: 25000, imageBase64: "AAA", sizes: { S: 0, L: 5000 } });
+    expect(plan.updates["products/Cà phê sữa"]).toMatchObject({ id: 1, price: 25000, imageBase64: "AAA", allowedToppings: ["Trân châu"] });
+    // đã bỏ size món: món chép sang không mang size
+    expect((plan.updates["products/Cà phê sữa"] as Record<string, unknown>).sizes).toBeUndefined();
     expect(plan.updates["categories/Cà phê"]).toEqual({ name: "Cà phê", allowedToppingIds: ["Trân châu"] });
     expect(plan.updates["categories/Topping"]).toEqual({ name: "Topping" });
     expect(plan.updates["product_notes/n0"]).toEqual({ text: "Ít ngọt" });

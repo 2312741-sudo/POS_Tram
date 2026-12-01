@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tram_flutter/data/models/product_model.dart';
 import 'package:tram_flutter/core/domain/menu_copy.dart';
 
 MenuSnapshot snap({Map<String, dynamic> p = const {}, Map<String, dynamic> c = const {}, Map<String, dynamic> n = const {}}) =>
@@ -243,5 +244,18 @@ void main() {
       expect((off.updates['products/Trà A'] as Map).containsKey('noteGroupIds'), isFalse);
       expect((off.updates['categories/Trà'] as Map).containsKey('noteGroupIds'), isFalse);
     });
+  });
+
+  test('đã bỏ size món: món chép sang không mang size; đồ uống mới không tự gắn size, lưu món không ghi size', () {
+    final plan = MenuCopy.buildPlan(source: source, target: snap());
+    final cf = plan.updates['products/Cà phê sữa'] as Map;
+    expect(cf.containsKey('sizes'), isFalse);
+    expect(cf['allowedToppings'], ['Trân châu']);
+
+    final drink = ProductModel.fromMap({'id': 9, 'name': 'Trà đào', 'price': 30000, 'category': 'Trà'});
+    expect(drink.sizes, isEmpty);
+    expect(drink.toMap().containsKey('sizes'), isFalse);
+    final legacy = ProductModel.fromMap({'id': 10, 'name': 'Món cũ', 'price': 30000, 'category': 'Trà', 'sizes': {'M': 0, 'L': 5000}});
+    expect(legacy.toMap().containsKey('sizes'), isFalse);
   });
 }

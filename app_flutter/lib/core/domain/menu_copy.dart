@@ -134,7 +134,7 @@ class MenuCopy {
   MenuCopy._();
 
   static const _imageFields = ['imageBase64', 'imageResourceName', 'imageUrl', 'image'];
-  static const _optionFields = ['sizes', 'allowedToppings', 'hasIceSugarOptions'];
+  static const _optionFields = ['allowedToppings', 'hasIceSugarOptions'];
 
   static const String _accented =
       'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
@@ -366,6 +366,7 @@ class MenuCopy {
       final out = <String, Object?>{...node};
       out.remove('storeCode');
       out.remove('storeName');
+      out.remove('sizes'); // đã bỏ tính năng size món: món chép sang không mang size
       if (!options.copyImages) {
         for (final f in _imageFields) {
           out.remove(f);

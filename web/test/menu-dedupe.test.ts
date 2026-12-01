@@ -24,7 +24,7 @@ describe("Dọn món trùng trong thực đơn", () => {
     const xoai = g.find((x) => x.code === "DR202500003")!;
     expect(xoai.keep.key).toBe("-NxoaiA");
     expect(xoai.keep.linkedStock).toBe(true);
-    expect(xoai.patch).toEqual({ category: "TRÀ TRÁI CÂY", sizes: { M: 0 } });
+    expect(xoai.patch).toEqual({ category: "TRÀ TRÁI CÂY" }); // không chép size (đã bỏ size món)
   });
   it("chép nhóm topping / note còn thiếu; lệnh ghi xóa bản thừa + vá bản giữ", () => {
     const g = planMenuDedupe(products, null);
