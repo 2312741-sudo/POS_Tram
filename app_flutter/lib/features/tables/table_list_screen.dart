@@ -271,8 +271,21 @@ class _TableListScreenState extends State<TableListScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkInitialCashShift();
       _checkAppUpdate();
+      _loadMyStoreCount();
     });
   }
+
+  /// Số chi nhánh tài khoản này thuộc về (userIndex) — nhân viên thuộc ≥ 2 chi nhánh cũng được đổi chi nhánh
+  int _myStoreCount = 0;
+  Future<void> _loadMyStoreCount() async {
+    try {
+      final stores = await _fb.getAllStores();
+      if (mounted) setState(() => _myStoreCount = stores.length);
+    } catch (_) {}
+  }
+
+  /// Hiện nút đổi chi nhánh: Chủ / Quản lý (như cũ) hoặc tài khoản thuộc từ 2 chi nhánh trở lên
+  bool get _canSwitchStore => _auth.canAccessManagerHub || _myStoreCount > 1;
 
   Future<void> _checkAppUpdate() async {
     if (_hasCheckedUpdateThisSession) return;
@@ -435,7 +448,7 @@ class _TableListScreenState extends State<TableListScreen> {
               ),
             ),
             title: InkWell(
-              onTap: _auth.canAccessManagerHub ? _showStoreSwitcherDialog : null,
+              onTap: _canSwitchStore ? _showStoreSwitcherDialog : null,
               borderRadius: BorderRadius.circular(8),
               child: Column(
                 children: [
@@ -450,7 +463,7 @@ class _TableListScreenState extends State<TableListScreen> {
                           style: GoogleFonts.beVietnamPro(fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                       ),
-                      if (_auth.canAccessManagerHub) ...[
+                      if (_canSwitchStore) ...[
                         const SizedBox(width: 4),
                         const Icon(LucideIcons.chevronDown, size: 20, color: Colors.white70),
                       ],
@@ -1680,7 +1693,7 @@ class _TableListScreenState extends State<TableListScreen> {
                 },
               ),
             ),
-          if (_auth.canAccessManagerHub)
+          if (_canSwitchStore)
             ListTile(
               leading: Icon(LucideIcons.store, color: context.tc.primary),
               title: const Text('Đổi Chi Nhánh (Cửa Hàng)'),
