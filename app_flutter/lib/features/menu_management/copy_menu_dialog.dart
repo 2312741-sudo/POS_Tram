@@ -261,7 +261,7 @@ class _CopyMenuDialogState extends State<_CopyMenuDialog> {
       ],
       _title('4. Sao chép kèm (giá, tên, đơn vị luôn được sao chép)'),
       CheckboxListTile(dense: true, contentPadding: EdgeInsets.zero, value: _copyCategories, onChanged: (v) => setState(() => _copyCategories = v ?? true), title: const Text('Tạo nhóm còn thiếu ở đích (theo tên)')),
-      CheckboxListTile(dense: true, contentPadding: EdgeInsets.zero, value: _copyOptions, onChanged: (v) => setState(() => _copyOptions = v ?? true), title: const Text('Size, topping, đường/đá')),
+      CheckboxListTile(dense: true, contentPadding: EdgeInsets.zero, value: _copyOptions, onChanged: (v) => setState(() => _copyOptions = v ?? true), title: const Text('Topping, đường/đá')),
       CheckboxListTile(dense: true, contentPadding: EdgeInsets.zero, value: _copyNotes, onChanged: (v) => setState(() => _copyNotes = v ?? true), title: const Text('Ghi chú mẫu')),
       CheckboxListTile(dense: true, contentPadding: EdgeInsets.zero, value: _copyCatalog, onChanged: (v) => setState(() => _copyCatalog = v ?? true), title: const Text('Danh mục note & topping (và phần gắn vào món)')),
       CheckboxListTile(dense: true, contentPadding: EdgeInsets.zero, value: _copyImages, onChanged: (v) => setState(() => _copyImages = v ?? true), title: const Text('Hình ảnh')),

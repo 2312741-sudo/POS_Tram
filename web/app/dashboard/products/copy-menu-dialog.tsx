@@ -248,7 +248,7 @@ export default function CopyMenuDialog({
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "6px" }}>
                   <label style={labelStyle}><input type="checkbox" checked disabled /> Giá bán, tên, đơn vị (luôn sao chép)</label>
                   <label style={labelStyle}><input type="checkbox" checked={opts.copyCategories} onChange={(e) => setOpt("copyCategories", e.target.checked)} /> Tạo nhóm còn thiếu ở đích (theo tên)</label>
-                  <label style={labelStyle}><input type="checkbox" checked={opts.copyOptions} onChange={(e) => setOpt("copyOptions", e.target.checked)} /> Size, topping, đường/đá</label>
+                  <label style={labelStyle}><input type="checkbox" checked={opts.copyOptions} onChange={(e) => setOpt("copyOptions", e.target.checked)} /> Topping, đường/đá</label>
                   <label style={labelStyle}><input type="checkbox" checked={opts.copyNotes} onChange={(e) => setOpt("copyNotes", e.target.checked)} /> Ghi chú mẫu</label>
                   <label style={labelStyle}><input type="checkbox" checked={opts.copyCatalog} onChange={(e) => setOpt("copyCatalog", e.target.checked)} /> Danh mục note &amp; topping (và phần gắn vào món)</label>
                   <label style={labelStyle}><input type="checkbox" checked={opts.copyImages} onChange={(e) => setOpt("copyImages", e.target.checked)} /> Hình ảnh</label>

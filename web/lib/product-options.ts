@@ -1,6 +1,6 @@
 /**
  * Tùy chọn món khi gọi trên Web — cùng quy tắc với POS Flutter (order_cart_screen.dart):
- *  - size: product.sizes {S:0,M:5000,...}; thiếu thì mặc định S/M/L cho đồ uống
+ *  - size: ĐÃ BỎ (quán không dùng size món) — luôn không có size; product.sizes cũ chỉ dùng để nhận biết đồ uống
  *  - topping: ưu tiên category.allowedToppingIds → product.allowedToppings → mọi món topping → bộ topping mặc định
  *  - đường / đá: khi món là đồ uống (hasIceSugarOptions, có size hoặc danh mục đồ uống)
  */
@@ -106,13 +106,9 @@ export function getProductOptions(
 ): ProductOptions {
   if (product.isTopping) return { sizes: [], toppings: [], iceSugar: false, catalogMode: false, toppingGroups: [], noteChips: [], hasAny: false };
 
-  // --- size
-  let sizeMap: Record<string, number> = {};
-  if (product.sizes && typeof product.sizes === "object") {
-    for (const [k, v] of Object.entries(product.sizes)) sizeMap[k] = Math.max(0, Math.trunc(Number(v)) || 0);
-  }
-  if (Object.keys(sizeMap).length === 0 && isDefaultDrink(product.category)) sizeMap = { S: 0, M: 5000, L: 10000 };
-  const sizes = Object.entries(sizeMap).map(([name, extra]) => ({ name, extra }));
+  // --- size: đã bỏ tính năng gắn size món → không bao giờ hỏi size. Món còn dữ liệu size cũ vẫn được coi là đồ uống.
+  const sizes: SizeOption[] = [];
+  const hadSizes = !!product.sizes && typeof product.sizes === "object" && Object.keys(product.sizes).length > 0;
 
   // --- topping
   const toppingProducts = allProducts.filter((p) => p.isTopping || lc(p.category).includes("topping"));
@@ -140,7 +136,7 @@ export function getProductOptions(
     for (const t of DEFAULT_FNB_TOPPINGS) if (!toppings.some((x) => lc(x.name) === lc(t.name))) toppings.push(t);
   }
   // Chỉ hỏi topping với món đồ uống/có cấu hình topping — món ăn khác không bị hỏi topping mặc định
-  const wantsToppings = isDrinkCategory(product.category) || isDefaultDrink(product.category) || !!cat?.allowedToppingIds?.length || !!product.allowedToppings?.length || sizes.length > 0;
+  const wantsToppings = isDrinkCategory(product.category) || isDefaultDrink(product.category) || !!cat?.allowedToppingIds?.length || !!product.allowedToppings?.length || hadSizes;
   let uniq: ToppingOption[] = [];
   for (const t of wantsToppings ? toppings : []) if (!uniq.some((x) => lc(x.name) === lc(t.name))) uniq.push(t);
 
@@ -158,7 +154,7 @@ export function getProductOptions(
   const iceSugar =
     product.hasIceSugarOptions === true ||
     (product.hasIceSugarOptions == null && isDefaultDrink(product.category)) ||
-    sizes.length > 0 ||
+    hadSizes ||
     isDrinkCategory(product.category);
 
   return { sizes, toppings: uniq, iceSugar, catalogMode: !!resolved, toppingGroups, noteChips: chips, hasAny: sizes.length > 0 || uniq.length > 0 || iceSugar || chips.length > 0 };

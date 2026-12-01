@@ -112,9 +112,7 @@ class ProductModel {
 
       final cat = map['category']?.toString() ?? 'Khác';
       final isDrink = cat.contains('Trà') || cat.contains('CAFE') || cat.contains('Sữa') || cat.contains('Bơ');
-      if (sizesMap.isEmpty && isDrink) {
-        sizesMap = {'S': 0, 'M': 5000, 'L': 10000};
-      }
+      // Không còn tự gán size S/M/L cho đồ uống (đã bỏ tính năng size món)
       if (toppings.isEmpty && isDrink) {
         toppings = ['Trân châu đen', 'Trân châu trắng', 'Thạch phô mai', 'Kem Cheese'];
       }

@@ -289,8 +289,6 @@ class _OrderListScreenState extends State<OrderListScreen> {
   Future<void> _showProductCustomizer(ProductModel product) async {
     if (!await _ensureShiftOpen() || !mounted) return;
 
-    final hasSizes = product.sizes.isNotEmpty;
-
     final isDrinkOrTea = product.category.toLowerCase().contains('trà') ||
         product.category.toLowerCase().contains('tea') ||
         product.category.toLowerCase().contains('cà phê') ||
@@ -381,8 +379,7 @@ class _OrderListScreenState extends State<OrderListScreen> {
 
     final hasToppings = availableToppingNames.isNotEmpty;
 
-    String selectedSize = hasSizes ? (product.sizes.containsKey('M') ? 'M' : product.sizes.keys.first) : 'Chuẩn';
-    int sizeExtra = hasSizes ? (product.sizes[selectedSize] ?? 0) : 0;
+    // Đã bỏ chọn size món (quán không dùng size) — món gọi mới không có size / phụ thu size
 
     String selectedSugar = '100% đường';
     String selectedIce = '100% đá';
@@ -402,7 +399,7 @@ class _OrderListScreenState extends State<OrderListScreen> {
           for (final topName in selectedToppings) {
             toppingPrice += toppingItemMap[topName]?.price ?? (catalogMode ? 0 : 5000);
           }
-          final int unitPrice = product.price + sizeExtra + toppingPrice;
+          final int unitPrice = product.price + toppingPrice;
           final int totalPrice = unitPrice * quantity;
 
           return Padding(
@@ -484,38 +481,6 @@ class _OrderListScreenState extends State<OrderListScreen> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-
-                  // 1. SIZE SELECTION (KiotViet Size)
-                  if (hasSizes) ...[
-                    Text('Chọn kích cỡ (Size):', style: GoogleFonts.beVietnamPro(fontSize: 13, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: product.sizes.entries.map((entry) {
-                        final isSel = selectedSize == entry.key;
-                        final extraText = entry.value > 0 ? ' (+${FormatUtils.vnd(entry.value)})' : '';
-                        return ChoiceChip(
-                          label: Text('Size ${entry.key}$extraText'),
-                          selected: isSel,
-                          selectedColor: context.tc.primaryLight,
-                          labelStyle: TextStyle(
-                            color: isSel ? context.tc.primaryDark : context.tc.textPrimary,
-                            fontWeight: isSel ? FontWeight.bold : FontWeight.normal,
-                            fontSize: 12,
-                          ),
-                          onSelected: (val) {
-                            if (val) {
-                              setModalState(() {
-                                selectedSize = entry.key;
-                                sizeExtra = entry.value;
-                              });
-                            }
-                          },
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
 
                   // 2. SUGAR & ICE (Đường & Đá)
                   if (hasIceSugar) ...[
@@ -730,8 +695,8 @@ class _OrderListScreenState extends State<OrderListScreen> {
                                   name: product.name,
                                   price: product.price,
                                   quantity: quantity,
-                                  selectedSize: hasSizes ? selectedSize : '',
-                                  sizeExtraPrice: sizeExtra,
+                                  selectedSize: '',
+                                  sizeExtraPrice: 0,
                                   selectedSugar: hasIceSugar ? selectedSugar : '',
                                   selectedIce: hasIceSugar ? selectedIce : '',
                                   selectedToppings: selectedToppings,

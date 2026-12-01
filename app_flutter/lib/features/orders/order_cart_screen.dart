@@ -3200,11 +3200,9 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
       }
     }
 
-    final hasSizes = (originalProduct != null && originalProduct.sizes.isNotEmpty);
-    String selectedSize = item.selectedSize.isNotEmpty
-        ? item.selectedSize
-        : (hasSizes ? (originalProduct.sizes.containsKey('M') ? 'M' : originalProduct.sizes.keys.first) : '');
-    int sizeExtra = hasSizes ? (originalProduct.sizes[selectedSize] ?? item.sizeExtraPrice) : item.sizeExtraPrice;
+    // Đã bỏ chọn size: giữ nguyên size / phụ thu size của món cũ (nếu có), không cho chọn size mới
+    final String selectedSize = item.selectedSize;
+    final int sizeExtra = item.sizeExtraPrice;
 
     String selectedSugar = item.selectedSugar.isNotEmpty ? item.selectedSugar : '100% đường';
     String selectedIce = item.selectedIce.isNotEmpty ? item.selectedIce : '100% đá';
@@ -3404,38 +3402,6 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-
-                  // 1. SIZE SELECTION (if original product has sizes)
-                  if (hasSizes) ...[
-                    Text('Chọn kích cỡ (Size):', style: GoogleFonts.beVietnamPro(fontSize: 13, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: originalProduct!.sizes.entries.map((entry) {
-                        final isSel = selectedSize == entry.key;
-                        final extraText = entry.value > 0 ? ' (+${FormatUtils.vnd(entry.value)})' : '';
-                        return ChoiceChip(
-                          label: Text('Size ${entry.key}$extraText'),
-                          selected: isSel,
-                          selectedColor: context.tc.primaryLight,
-                          labelStyle: TextStyle(
-                            color: isSel ? context.tc.primaryDark : context.tc.textPrimary,
-                            fontWeight: isSel ? FontWeight.bold : FontWeight.normal,
-                            fontSize: 12,
-                          ),
-                          onSelected: (val) {
-                            if (val) {
-                              setModalState(() {
-                                selectedSize = entry.key;
-                                sizeExtra = entry.value;
-                              });
-                            }
-                          },
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
 
                   // 2. SUGAR & ICE (Đường & Đá)
                   if (isDrinkOrTea) ...[

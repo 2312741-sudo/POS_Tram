@@ -72,7 +72,6 @@ const DEFAULT_PRODUCTS: ProductItem[] = [
     price: 32000,
     category: "Cà Phê",
     isAvailable: true,
-    sizes: { S: -4000, M: 0, L: 6000 },
     hasIceSugarOptions: true,
   },
   {
@@ -81,7 +80,6 @@ const DEFAULT_PRODUCTS: ProductItem[] = [
     price: 35000,
     category: "Cà Phê",
     isAvailable: true,
-    sizes: { M: 0, L: 6000 },
     hasIceSugarOptions: true,
   },
   {
@@ -90,7 +88,6 @@ const DEFAULT_PRODUCTS: ProductItem[] = [
     price: 35000,
     category: "Cà Phê",
     isAvailable: true,
-    sizes: { S: -4000, M: 0, L: 6000 },
     hasIceSugarOptions: true,
   },
   {
@@ -99,7 +96,6 @@ const DEFAULT_PRODUCTS: ProductItem[] = [
     price: 39000,
     category: "Trà Trái Cây",
     isAvailable: true,
-    sizes: { M: 0, L: 8000 },
     allowedToppings: ["Đào miếng", "Trân châu trắng"],
     hasIceSugarOptions: true,
   },
@@ -109,7 +105,6 @@ const DEFAULT_PRODUCTS: ProductItem[] = [
     price: 42000,
     category: "Trà Trái Cây",
     isAvailable: true,
-    sizes: { M: 0, L: 8000 },
     allowedToppings: ["Kem Cheese", "Trân châu trắng"],
     hasIceSugarOptions: true,
   },
@@ -119,7 +114,6 @@ const DEFAULT_PRODUCTS: ProductItem[] = [
     price: 38000,
     category: "Trà Sữa",
     isAvailable: true,
-    sizes: { M: 0, L: 8000 },
     allowedToppings: ["Trân châu đen", "Trân châu trắng", "Thạch phô mai", "Kem Cheese"],
     hasIceSugarOptions: true,
   },
@@ -129,7 +123,6 @@ const DEFAULT_PRODUCTS: ProductItem[] = [
     price: 45000,
     category: "Đặc Biệt",
     isAvailable: true,
-    sizes: { M: 0, L: 8000 },
     hasIceSugarOptions: true,
   },
   {
@@ -186,7 +179,7 @@ function OrderContent() {
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
 
   // Customization Form
-  const [selectedSize, setSelectedSize] = useState("M");
+  const [selectedSize, setSelectedSize] = useState("");
   const [selectedToppings, setSelectedToppings] = useState<string[]>([]);
   const [selectedSugar, setSelectedSugar] = useState("100% đường");
   const [selectedIce, setSelectedIce] = useState("100% đá");
@@ -228,6 +221,7 @@ function OrderContent() {
                 name: (p.name as string) || key,
                 price: Number(p.price || 0),
                 category: (p.category as string) || "Khác",
+                sizes: undefined, // đã bỏ tính năng size món
               } as ProductItem);
             }
           });
@@ -298,7 +292,7 @@ function OrderContent() {
   // Open Customization Modal
   const openCustomization = (p: ProductItem) => {
     setSelectedProduct(p);
-    setSelectedSize("M");
+    setSelectedSize("");
     setSelectedToppings([]);
     setSelectedSugar("100% đường");
     setSelectedIce("100% đá");
@@ -1456,9 +1450,11 @@ function OrderContent() {
 
                     {/* Options list */}
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "6px" }}>
-                      <span style={{ fontSize: "10px", fontWeight: 700, padding: "2px 6px", borderRadius: "4px", background: "#FBECEE", color: "#7E2930" }}>
-                        Size {item.selectedSize}
-                      </span>
+                      {item.selectedSize && (
+                        <span style={{ fontSize: "10px", fontWeight: 700, padding: "2px 6px", borderRadius: "4px", background: "#FBECEE", color: "#7E2930" }}>
+                          Size {item.selectedSize}
+                        </span>
+                      )}
                       <span style={{ fontSize: "10px", padding: "2px 6px", borderRadius: "4px", background: "#FFFFFF", border: "1px solid #E6DEC8", color: "#5D5B63" }}>
                         {item.selectedSugar}
                       </span>
