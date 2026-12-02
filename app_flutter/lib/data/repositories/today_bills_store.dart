@@ -33,6 +33,12 @@ class _StoreTodayEntry {
   Object? historyByTs;
   Object? historyByCancelled;
 
+  // Bản đọc 1 lần TRỰC TIẾP từ máy chủ (get) sau khi gắn truy vấn: lúc mới mở app, listener có thể chỉ nhận bản
+  // trống / thiếu từ bộ nhớ tạm trên máy và không tự đầy đủ cho tới khi kéo làm mới → gộp thêm bản này.
+  Object? primedBills;
+  Object? primedHistory;
+  int generation = 0;
+
   bool hasPrimaryBillsSnapshot = false;
   bool hasPrimaryHistorySnapshot = false;
 
@@ -74,6 +80,8 @@ class _StoreTodayEntry {
   }
 
   void resetRawSnapshots() {
+    primedBills = null;
+    primedHistory = null;
     billsByTs = null;
     billsByCreated = null;
     billsByCancelled = null;
@@ -185,6 +193,7 @@ class TodayBillsStore {
     entry.resetRawSnapshots();
     entry.attached = true;
     entry.activeSinceMs = desiredSinceMs;
+    final gen = ++entry.generation;
 
     final storeNode = _getRootRef().child('stores').child(entry.storeCode);
     final bRef = storeNode.child('bills');
@@ -205,6 +214,7 @@ class TodayBillsStore {
       (ev) {
         entry.hasPrimaryBillsSnapshot = true;
         entry.billsByTs = ev.snapshot.exists ? ev.snapshot.value : null;
+        if (_covers([entry.billsByTs, entry.billsByCancelled], entry.primedBills)) entry.primedBills = null; // listener đã đủ → bỏ bản đọc 1 lần
         _emitEntry(entry);
       },
       onError: (_) => onSubError(),
@@ -234,6 +244,7 @@ class TodayBillsStore {
       (ev) {
         entry.hasPrimaryHistorySnapshot = true;
         entry.historyByTs = ev.snapshot.exists ? ev.snapshot.value : null;
+        if (_covers([entry.historyByTs, entry.historyByCancelled], entry.primedHistory)) entry.primedHistory = null;
         if (entry.hasPrimaryBillsSnapshot || entry.historyByTs != null) {
           _emitEntry(entry);
         }
@@ -251,6 +262,8 @@ class TodayBillsStore {
       onError: (_) {},
     );
 
+    unawaited(_primeFromServer(entry, gen, bRef, hRef, sinceNum));
+
     entry.rolloverTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (entry.subscribers.isEmpty) return;
       final nextSinceMs = BillQueryWindow.liveSinceMs(
@@ -260,6 +273,59 @@ class TodayBillsStore {
         _syncEntryWindow(entry);
       }
     });
+  }
+
+  /// Chờ có kết nối máy chủ rồi đọc 1 lần cùng cửa sổ thời gian; gộp vào kết quả (listener vẫn cập nhật tiếp).
+  Future<void> _primeFromServer(
+    _StoreTodayEntry entry,
+    int gen,
+    DatabaseReference bRef,
+    DatabaseReference hRef,
+    double sinceNum,
+  ) async {
+    try {
+      await _getRootRef()
+          .root
+          .child('.info/connected')
+          .onValue
+          .map((e) => e.snapshot.value == true)
+          .firstWhere((c) => c, orElse: () => false)
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {}
+    if (entry.generation != gen || entry.subscribers.isEmpty) return;
+    Future<Object?> read(Query q) async {
+      try {
+        final snap = await q.get().timeout(const Duration(seconds: 10));
+        return snap.exists ? snap.value : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final parts = await Future.wait<Object?>([
+      read(bRef.orderByChild('timestamp').startAt(sinceNum)),
+      read(bRef.orderByChild('cancelledAt').startAt(sinceNum)),
+      read(hRef.orderByChild('timestamp').startAt(sinceNum)),
+      read(hRef.orderByChild('cancelledAt').startAt(sinceNum)),
+    ]);
+    if (entry.generation != gen || entry.subscribers.isEmpty) return;
+    entry.primedBills = BillQueryWindow.mergeRawNodeSnapshots([parts[0], parts[1]]);
+    entry.primedHistory = BillQueryWindow.mergeRawNodeSnapshots([parts[2], parts[3]]);
+    entry.hasPrimaryBillsSnapshot = true;
+    _emitEntry(entry);
+  }
+
+  /// Bản listener [live] đã chứa mọi hóa đơn của bản đọc 1 lần [primed] (theo khóa)?
+  static bool _covers(List<Object?> live, Object? primed) {
+    if (primed is! Map || primed.isEmpty) return true;
+    final liveKeys = BillQueryWindow.mergeRawNodeSnapshots(live).keys.toSet();
+    return primed.keys.every((k) => liveKeys.contains(k.toString()));
+  }
+
+  /// Gắn lại truy vấn của chi nhánh (vd sau khi xóa hóa đơn) để bỏ bản đọc 1 lần cũ.
+  void refreshStore(String storeCode) {
+    final entry = _entries[storeCode.trim().toUpperCase()];
+    if (entry != null && entry.subscribers.isNotEmpty) _syncEntryWindow(entry, force: true);
   }
 
   void _emitEntry(_StoreTodayEntry entry) {
@@ -272,12 +338,15 @@ class TodayBillsStore {
       return;
     }
     try {
+      // Bản đọc 1 lần đặt TRƯỚC: dữ liệu listener (mới hơn) ghi đè cùng khóa
       final mergedRawBills = BillQueryWindow.mergeRawNodeSnapshots([
+        entry.primedBills,
         entry.billsByTs,
         entry.billsByCreated,
         entry.billsByCancelled,
       ]);
       final mergedRawHistory = BillQueryWindow.mergeRawNodeSnapshots([
+        entry.primedHistory,
         entry.historyByTs,
         entry.historyByCancelled,
       ]);

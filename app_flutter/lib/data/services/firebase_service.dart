@@ -63,7 +63,10 @@ class FirebaseService {
       todayBillsStore: _todayBillsStore,
       logAction: (log) => _reportRepo.logAction(log),
       onReverseBillShift: (bill) => _reportRepo.reverseBillFromShift(bill),
-      onBillsMutated: (code) => unawaited(_reportRepo.invalidateDailySalesCache(storeCode: code)),
+      onBillsMutated: (code) {
+        unawaited(_reportRepo.invalidateDailySalesCache(storeCode: code));
+        _todayBillsStore.refreshStore(code); // hủy / xóa hóa đơn: đọc lại hôm nay (bỏ bản đọc 1 lần cũ)
+      },
     );
   }
 
