@@ -184,11 +184,20 @@ class _OverviewTabState extends State<OverviewTab> {
       return;
     }
     final seq = ++_pastFetchSeq;
+    // Ưu tiên số HÔM NAY: chờ luồng hóa đơn hôm nay về (tối đa 3 giây) rồi mới tải 6 ngày trước cho biểu đồ
+    for (var i = 0; i < 30 && _loading && mounted && !forceRefresh; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!mounted || seq != _pastFetchSeq) return;
     try {
       final summaries = await _fb.getDailySalesRange(
         startDate: sixDaysAgo,
         endDate: yesterday,
         forceRefresh: forceRefresh,
+        // Hiện ngay số đã lưu lần trước, vài giây sau thay bằng số vừa tính lại
+        onCached: (cached) {
+          if (mounted && seq == _pastFetchSeq) setState(() => _pastSixDaysSummaries = cached);
+        },
       );
       if (!mounted || seq != _pastFetchSeq) return;
       setState(() {

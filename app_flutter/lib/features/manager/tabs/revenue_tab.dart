@@ -223,6 +223,9 @@ class _RevenueTabState extends State<RevenueTab> {
         startDate: prevStart,
         endDate: prevEnd,
         forceRefresh: forceRefresh,
+        onCached: (cached) {
+          if (mounted && seq == _prevCompSeq) setState(() => _prevMonthDailySummaries = cached);
+        },
       );
       if (!mounted || seq != _prevCompSeq) return;
       setState(() {

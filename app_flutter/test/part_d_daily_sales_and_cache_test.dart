@@ -406,4 +406,15 @@ void main() {
       expect(ReportRepository.useFirestoreCustomers, isTrue);
     });
   });
+
+  test('purgeLegacyOnce: dọn số lưu theo cách cũ đúng 1 lần, lần sau giữ nguyên số mới lưu', () async {
+    SharedPreferences.setMockInitialValues({});
+    final day = DailySalesSummary.empty('2026-12-01', businessDayStartMinute: 240);
+    await DailySalesLocalCache.savePastDays(storeCode: 'TRAM01', businessDayStartMinute: 240, entries: {'2026-12-01': day}, todayYmd: '2026-12-03');
+    await DailySalesLocalCache.purgeLegacyOnce();
+    expect(await DailySalesLocalCache.loadStoreCache('TRAM01', 240), isEmpty);
+    await DailySalesLocalCache.savePastDays(storeCode: 'TRAM01', businessDayStartMinute: 240, entries: {'2026-12-01': day}, todayYmd: '2026-12-03');
+    await DailySalesLocalCache.purgeLegacyOnce();
+    expect((await DailySalesLocalCache.loadStoreCache('TRAM01', 240)).keys, ['2026-12-01']);
+  });
 }

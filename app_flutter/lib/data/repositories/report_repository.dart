@@ -1158,12 +1158,13 @@ class ReportRepository {
     final fromD = fromMs.toDouble();
     final toD = toMs.toDouble();
 
+    // `timestamp` (= giờ thanh toán, hoặc giờ tạo khi chưa thanh toán — app & web đều ghi) + `cancelledAt` (hủy sau)
+    // là đủ; hóa đơn cũ không có `timestamp` số lấy ở _getLegacyBillsRaw. Không đọc thêm theo `createdAt`: gần như
+    // trùng hoàn toàn với `timestamp` → tải gấp đôi dữ liệu.
     final queryResults = await Future.wait<Object?>([
       _safeQueryGet(bRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
-      _safeQueryGet(bRef.orderByChild('createdAt').startAt(fromD).endAt(toD)),
       _safeQueryGet(bRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
       _safeQueryGet(hRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
-      _safeQueryGet(hRef.orderByChild('createdAt').startAt(fromD).endAt(toD)),
       _safeQueryGet(hRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
     ]);
     final legacy = await _getLegacyBillsRaw(code, online: online);
@@ -1171,13 +1172,11 @@ class ReportRepository {
     final mergedRawBills = BillQueryWindow.mergeRawNodeSnapshots([
       queryResults[0],
       queryResults[1],
-      queryResults[2],
       legacy.bills,
     ]);
     final mergedRawHistory = BillQueryWindow.mergeRawNodeSnapshots([
+      queryResults[2],
       queryResults[3],
-      queryResults[4],
-      queryResults[5],
       legacy.history,
     ]);
 
@@ -1274,18 +1273,35 @@ class ReportRepository {
     required DateTime endDate,
     bool forceRefresh = false,
     List<BillModel> Function(List<BillModel>)? billFilter,
+    void Function(List<DailySalesSummary> cached)? onCached,
   }) async {
     final code = _resolveStoreCode(storeCode);
     final offsetMin = await _resolveBusinessDayStartMinutes(code);
     final yms = DailySalesAggregator.enumerateYmdRange(startDate, endDate);
     if (yms.isEmpty) return const <DailySalesSummary>[];
+    final todayYmd = ReportDateUtils.formatYmd(
+      BillQueryWindow.currentBusinessDate(businessDayStartMinutes: offsetMin),
+    );
+    // Chỉ Chủ / Quản lý xem toàn bộ hóa đơn mới dùng bản lưu (nhân viên chỉ thấy phần của mình → số khác nhau)
+    final canUseSavedCopy = shiftIdentity.canViewAllBills;
 
     // KHÔNG dùng tổng doanh số ngày cũ lưu lâu dài trên máy: hóa đơn ngày cũ bị hủy / sửa ở MÁY KHÁC (hoặc web), hay
     // đồng bộ trễ do mất mạng, không làm mới được số đã lưu → target / so sánh tháng sai mà không ai biết.
     // Luôn tính lại từ hóa đơn (getStoreBills đã có bộ đệm 5 phút trong phiên cho khoảng ngày đã qua).
+    // Hiện NGAY bản đã lưu lần trước (để màn hình không trống), rồi luôn tính lại từ hóa đơn bên dưới và ghi đè:
+    // số đã lưu chỉ để hiển thị tạm vài giây, KHÔNG bao giờ là kết quả cuối (khác bản trước: lưu rồi dùng mãi).
     if (!_clearedPersistedDailySales) {
       _clearedPersistedDailySales = true;
-      unawaited(DailySalesLocalCache.clearAll()); // dọn số đã lưu từ bản trước
+      await DailySalesLocalCache.purgeLegacyOnce(); // dọn số lưu theo cách cũ (có thể đã sai), 1 lần mỗi máy
+    }
+    if (onCached != null && canUseSavedCopy && !forceRefresh) {
+      final saved = await DailySalesLocalCache.loadStoreCache(code, offsetMin);
+      final pastYms = yms.where((d) => d.compareTo(todayYmd) < 0).toList();
+      if (pastYms.isNotEmpty && pastYms.every(saved.containsKey)) {
+        onCached([
+          for (final d in yms) saved[d] ?? DailySalesSummary.empty(d, businessDayStartMinute: offsetMin),
+        ]);
+      }
     }
 
     final resultByYmd = <String, DailySalesSummary>{};
@@ -1307,6 +1323,14 @@ class ReportRepository {
       );
       for (final d in missing) {
         resultByYmd[d] = summarized[d] ?? DailySalesSummary.empty(d, businessDayStartMinute: offsetMin);
+      }
+      if (canUseSavedCopy) {
+        unawaited(DailySalesLocalCache.savePastDays(
+          storeCode: code,
+          businessDayStartMinute: offsetMin,
+          entries: {for (final d in missing) d: resultByYmd[d]!},
+          todayYmd: todayYmd,
+        ));
       }
     }
 

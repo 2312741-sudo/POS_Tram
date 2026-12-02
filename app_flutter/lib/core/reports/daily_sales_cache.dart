@@ -383,6 +383,17 @@ class DailySalesLocalCache {
     } catch (_) {}
   }
 
+  /// Dọn MỘT LẦN trên mỗi máy số đã lưu theo cách cũ (bản trước dùng số lưu làm kết quả cuối → có thể đã sai).
+  static Future<void> purgeLegacyOnce() async {
+    const flag = 'daily_sales_legacy_purged_v2';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(flag) == true) return;
+      await clearAll();
+      await prefs.setBool(flag, true);
+    } catch (_) {}
+  }
+
   static Future<void> clearAll() async {
     try {
       final prefs = await SharedPreferences.getInstance();

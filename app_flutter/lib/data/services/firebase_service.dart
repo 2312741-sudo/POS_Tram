@@ -694,6 +694,7 @@ class FirebaseService {
     required DateTime startDate,
     required DateTime endDate,
     bool forceRefresh = false,
+    void Function(List<DailySalesSummary> cached)? onCached,
   }) =>
       _reportRepo.getDailySalesRange(
         storeCode: storeCode,
@@ -701,6 +702,7 @@ class FirebaseService {
         endDate: endDate,
         forceRefresh: forceRefresh,
         billFilter: scopeVisibleBills,
+        onCached: onCached,
       );
 
   Future<void> invalidateDailySalesCache({String? storeCode}) =>
