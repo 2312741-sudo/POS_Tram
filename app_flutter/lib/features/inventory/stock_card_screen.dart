@@ -9,11 +9,33 @@ import '../../widgets/common_widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-class StockCardScreen extends StatelessWidget {
+class StockCardScreen extends StatefulWidget {
   final String itemId;
   final String branchId;
 
   const StockCardScreen({super.key, required this.itemId, required this.branchId});
+
+  @override
+  State<StockCardScreen> createState() => _StockCardScreenState();
+}
+
+class _StockCardScreenState extends State<StockCardScreen> {
+  final _inventoryService = InventoryService();
+  late Stream<List<StockEventModel>> _eventsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _eventsStream = _inventoryService.stockEventsStream(itemId: widget.itemId);
+  }
+
+  @override
+  void didUpdateWidget(covariant StockCardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.itemId != widget.itemId) {
+      _eventsStream = _inventoryService.stockEventsStream(itemId: widget.itemId);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,12 +47,10 @@ class StockCardScreen extends StatelessWidget {
       );
     }
 
-    final inventoryService = InventoryService();
-
     return AppScreen(
       title: 'Thẻ kho',
       body: StreamBuilder<List<StockEventModel>>(
-        stream: inventoryService.stockEventsStream(itemId: itemId),
+        stream: _eventsStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());

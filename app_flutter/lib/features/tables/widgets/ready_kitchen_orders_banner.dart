@@ -248,6 +248,7 @@ class ReadyKitchenOrdersBanner extends StatelessWidget {
     Future<void> Function(List<KitchenOrderModel> orders)? onPickUpAll,
   }) {
     final fb = FirebaseService();
+    final stream = fb.readyToServeKitchenOrdersStream();
 
     return showModalBottomSheet(
       context: context,
@@ -263,7 +264,7 @@ class ReadyKitchenOrdersBanner extends StatelessWidget {
             borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
           ),
           child: StreamBuilder<List<KitchenOrderModel>>(
-            stream: fb.readyToServeKitchenOrdersStream(),
+            stream: stream,
             builder: (context, snapshot) {
               final readyOrders = snapshot.data ?? [];
 

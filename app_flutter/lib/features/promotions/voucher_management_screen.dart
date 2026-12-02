@@ -21,6 +21,21 @@ class _VoucherManagementScreenState extends State<VoucherManagementScreen> {
   final _campaignService = CampaignService();
   
   String _stateFilter = 'TẤT CẢ';
+  late Stream<List<VoucherModel>> _vouchersStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _vouchersStream = _campaignService.vouchersStream(widget.campaign.campaignId);
+  }
+
+  @override
+  void didUpdateWidget(covariant VoucherManagementScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.campaign.campaignId != widget.campaign.campaignId) {
+      _vouchersStream = _campaignService.vouchersStream(widget.campaign.campaignId);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +47,7 @@ class _VoucherManagementScreenState extends State<VoucherManagementScreen> {
         foregroundColor: Colors.white,
       ),
       body: StreamBuilder<List<VoucherModel>>(
-        stream: _campaignService.vouchersStream(widget.campaign.campaignId),
+        stream: _vouchersStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());

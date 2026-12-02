@@ -43,6 +43,12 @@ class _TableListScreenState extends State<TableListScreen> {
   // tạo stream mới => huỷ/đăng ký lại listener Firebase và nháy loading).
   String? _tablesStreamStore;
   Stream<List<TableModel>>? _tablesStream;
+  String? _cashShiftsStreamStore;
+  Stream<List<CashShiftModel>>? _cashShiftsStream;
+  String? _onlineOrdersStreamStore;
+  Stream<List<OnlineOrderModel>>? _onlineOrdersStream;
+  String? _staffCallsStreamStore;
+  Stream<List<StaffCallModel>>? _staffCallsStream;
 
   // Lắng nghe các món bếp đã nấu xong sẵn sàng phục vụ
   String? _readyOrdersStore;
@@ -57,6 +63,30 @@ class _TableListScreenState extends State<TableListScreen> {
       _tablesStream = _fb.tablesStream();
     }
     return _tablesStream!;
+  }
+
+  Stream<List<CashShiftModel>> _cashShiftsStreamFor(String storeCode) {
+    if (_cashShiftsStream == null || _cashShiftsStreamStore != storeCode) {
+      _cashShiftsStreamStore = storeCode;
+      _cashShiftsStream = _fb.cashShiftsStream();
+    }
+    return _cashShiftsStream!;
+  }
+
+  Stream<List<OnlineOrderModel>> _onlineOrdersStreamFor(String storeCode) {
+    if (_onlineOrdersStream == null || _onlineOrdersStreamStore != storeCode) {
+      _onlineOrdersStreamStore = storeCode;
+      _onlineOrdersStream = _fb.onlineOrdersStream();
+    }
+    return _onlineOrdersStream!;
+  }
+
+  Stream<List<StaffCallModel>> _staffCallsStreamFor(String storeCode) {
+    if (_staffCallsStream == null || _staffCallsStreamStore != storeCode) {
+      _staffCallsStreamStore = storeCode;
+      _staffCallsStream = _fb.pendingStaffCallsStream();
+    }
+    return _staffCallsStream!;
   }
 
   // Thứ tự / ghim khu (node zones), nạp lại khi đổi chi nhánh
@@ -481,7 +511,7 @@ class _TableListScreenState extends State<TableListScreen> {
         actions: [
           // Ca Két Tiền KiotViet button
           StreamBuilder<List<CashShiftModel>>(
-            stream: _fb.cashShiftsStream(),
+            stream: _cashShiftsStreamFor(_auth.currentStoreCode),
             initialData: _fb.activeShiftCache != null ? [_fb.activeShiftCache!] : null,
             builder: (context, snapshot) {
               final shifts = snapshot.data ?? (_fb.activeShiftCache != null ? [_fb.activeShiftCache!] : <CashShiftModel>[]);
@@ -537,7 +567,7 @@ class _TableListScreenState extends State<TableListScreen> {
               onPressed: () => _showReadyOrdersSheet(context),
             ),
           StreamBuilder<List<OnlineOrderModel>>(
-            stream: _fb.onlineOrdersStream(),
+            stream: _onlineOrdersStreamFor(_auth.currentStoreCode),
             builder: (context, snapshot) {
               final pendingCount = (snapshot.data ?? const <OnlineOrderModel>[])
                   .where((o) => o.status == 'PENDING')
@@ -641,7 +671,7 @@ class _TableListScreenState extends State<TableListScreen> {
             children: [
               // Banner cảnh báo khóa order nếu chưa mở két
               StreamBuilder<List<CashShiftModel>>(
-                stream: _fb.cashShiftsStream(), // repo đã cache stream theo chi nhánh
+                stream: _cashShiftsStreamFor(_auth.currentStoreCode), // giữ nguyên stream theo chi nhánh
                 initialData: _fb.activeShiftCache != null ? [_fb.activeShiftCache!] : null,
                 builder: (context, shiftSnap) {
                   if (shiftSnap.connectionState == ConnectionState.waiting && shiftSnap.data == null && _fb.activeShiftCache == null) {
@@ -676,7 +706,7 @@ class _TableListScreenState extends State<TableListScreen> {
 
               // Banner Bếp gọi nhân viên hỗ trợ / phục vụ
               StreamBuilder<List<StaffCallModel>>(
-                stream: _fb.pendingStaffCallsStream(),
+                stream: _staffCallsStreamFor(_auth.currentStoreCode),
                 builder: (context, snap) {
                   final calls = snap.data ?? const <StaffCallModel>[];
                   if (calls.isEmpty) return const SizedBox.shrink();
@@ -1934,6 +1964,7 @@ class _TableListScreenState extends State<TableListScreen> {
   void _showAddTableDialog() {
     final nameCtrl = TextEditingController();
     String selectedZone = _selectedZone == 'Tất cả' ? 'Khu A' : _selectedZone;
+    final zonesStream = _fb.zonesStream();
 
     showDialog(
       context: context,
@@ -1951,7 +1982,7 @@ class _TableListScreenState extends State<TableListScreen> {
             ),
             const SizedBox(height: 12),
             StreamBuilder<List<ZoneModel>>(
-              stream: _fb.zonesStream(),
+              stream: zonesStream,
               initialData: _fb.defaultZones,
               builder: (context, snapshot) {
                 final zones = (snapshot.data != null && snapshot.data!.isNotEmpty)

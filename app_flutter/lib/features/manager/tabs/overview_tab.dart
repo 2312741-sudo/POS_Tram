@@ -23,6 +23,10 @@ class OverviewTab extends StatefulWidget {
   final VoidCallback onGoToAnalytics;
   final VoidCallback onGoToBills;
   final VoidCallback onGoToAudit;
+  final List<BillModel>? sharedBills;
+  final bool? sharedBillsLoading;
+  final List<TableModel>? sharedTables;
+  final Future<void> Function()? onRefresh;
 
   const OverviewTab({
     super.key,
@@ -31,6 +35,10 @@ class OverviewTab extends StatefulWidget {
     required this.onGoToAnalytics,
     required this.onGoToBills,
     required this.onGoToAudit,
+    this.sharedBills,
+    this.sharedBillsLoading,
+    this.sharedTables,
+    this.onRefresh,
   });
 
   @override
@@ -51,10 +59,60 @@ class _OverviewTabState extends State<OverviewTab> {
   StreamSubscription<List<OnlineOrderModel>>? _onlineOrdersSub;
   StreamSubscription<List<AuditLogModel>>? _auditLogsSub;
 
+  // Memoization cache để build() không tính lại nhiều lần khi dữ liệu không đổi
+  List<BillModel>? _memoBills;
+  List<TableModel>? _memoTables;
+  List<OnlineOrderModel>? _memoOnlineOrders;
+  List<AuditLogModel>? _memoAuditLogs;
+  String? _memoDayKey;
+  List<BillModel> _cachedTodayPaidBills = const [];
+  int _cachedTodayRevenue = 0;
+  int _cachedTodayServingTotal = 0;
+  int _cachedTodayDiscounts = 0;
+  int _cachedOccupiedTables = 0;
+  int _cachedPendingOnlineOrders = 0;
+  int _cachedTodaySuspiciousCount = 0;
+  List<Map<String, dynamic>> _cachedSevenDayTrend = const [];
+  Map<String, int> _cachedTopProductsToday = const {};
+
   @override
   void initState() {
     super.initState();
+    _syncFromShared();
     _loadData();
+  }
+
+  void _syncFromShared() {
+    if (widget.sharedBills != null) {
+      _bills = widget.sharedBills!;
+      _loading = widget.sharedBillsLoading ?? false;
+    }
+    if (widget.sharedTables != null) {
+      _tables = widget.sharedTables!;
+    }
+  }
+
+  @override
+  void didUpdateWidget(OverviewTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.sharedBills != null &&
+        (!identical(oldWidget.sharedBills, widget.sharedBills) ||
+            oldWidget.sharedBillsLoading != widget.sharedBillsLoading)) {
+      _bills = widget.sharedBills!;
+      _loading = widget.sharedBillsLoading ?? false;
+    }
+    if (widget.sharedTables != null && !identical(oldWidget.sharedTables, widget.sharedTables)) {
+      _tables = widget.sharedTables!;
+    }
+    if (oldWidget.sharedBills == null && widget.sharedBills != null) {
+      _safetyTimer?.cancel();
+      _billsSub?.cancel();
+      _billsSub = null;
+    }
+    if (oldWidget.sharedTables == null && widget.sharedTables != null) {
+      _tablesSub?.cancel();
+      _tablesSub = null;
+    }
   }
 
   @override
@@ -79,30 +137,24 @@ class _OverviewTabState extends State<OverviewTab> {
     _onlineOrdersSub?.cancel();
     _auditLogsSub?.cancel();
 
-    _safetyTimer = Timer(const Duration(seconds: 3), () async {
-      if (!mounted) return;
-      if (_bills.isEmpty) {
-        final fallback = await _fb.getStoreBills();
-        if (mounted && _bills.isEmpty && fallback.isNotEmpty) {
-          setState(() {
-            _bills = _fb.scopeVisibleBills(fallback);
-            _loading = false;
-          });
-          return;
-        }
-      }
-      if (mounted && _loading) setState(() => _loading = false);
-    });
+    if (widget.sharedBills == null) {
+      _safetyTimer = Timer(const Duration(seconds: 8), () {
+        if (mounted && _loading) setState(() => _loading = false);
+      });
+      _billsSub = _fb.myBillsStream().listen((b) {
+        _safetyTimer?.cancel();
+        if (mounted) setState(() { _bills = b; _loading = false; });
+      }, onError: (_) {
+        if (mounted) setState(() => _loading = false);
+      });
+    }
 
-    _billsSub = _fb.myBillsStream().listen((b) {
-      _safetyTimer?.cancel();
-      if (mounted) setState(() { _bills = b; _loading = false; });
-    }, onError: (_) {
-      if (mounted) setState(() => _loading = false);
-    });
-    _tablesSub = _fb.tablesStream().listen((t) {
-      if (mounted) setState(() => _tables = t);
-    }, onError: (Object e) => debugPrint('Lỗi tải danh sách bàn: $e'));
+    if (widget.sharedTables == null) {
+      _tablesSub = _fb.tablesStream().listen((t) {
+        if (mounted) setState(() => _tables = t);
+      }, onError: (Object e) => debugPrint('Lỗi tải danh sách bàn: $e'));
+    }
+
     _onlineOrdersSub = _fb.onlineOrdersStream().listen((o) {
       if (mounted) setState(() => _onlineOrders = o);
     });
@@ -114,61 +166,139 @@ class _OverviewTabState extends State<OverviewTab> {
     }
   }
 
-  List<BillModel> get _todayPaidBills {
-    final now = BusinessDay.now(); // ngày kinh doanh
-    return _bills.where((b) {
-      if (b.status != 'PAID') return false;
+  void _ensureMetricsCache() {
+    final dayKey = '${BusinessDay.dateOf(DateTime.now().millisecondsSinceEpoch, BusinessDay.startMinutes)}|${BusinessDay.startMinutes}';
+    if (identical(_memoBills, _bills) &&
+        identical(_memoTables, _tables) &&
+        identical(_memoOnlineOrders, _onlineOrders) &&
+        identical(_memoAuditLogs, _auditLogs) &&
+        _memoDayKey == dayKey) {
+      return;
+    }
+    _memoBills = _bills;
+    _memoTables = _tables;
+    _memoOnlineOrders = _onlineOrders;
+    _memoAuditLogs = _auditLogs;
+    _memoDayKey = dayKey;
+
+    final now = BusinessDay.now();
+    final todayPaid = <BillModel>[];
+    int todayRev = 0;
+    int todayDisc = 0;
+    final prodMap = <String, int>{};
+
+    // Chuẩn bị 7 ngày gần nhất để chỉ duyệt _bills 1 lần duy nhất
+    final trendDays = List<DateTime>.generate(7, (i) => now.subtract(Duration(days: 6 - i)));
+    final trendRevs = List<int>.filled(7, 0);
+
+    for (final b in _bills) {
+      if (b.status != 'PAID') continue;
       final dt = DateTime.fromMillisecondsSinceEpoch(b.businessTimeMs);
-      return dt.year == now.year && dt.month == now.month && dt.day == now.day;
-    }).toList();
+      if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+        todayPaid.add(b);
+        todayRev += b.finalAmount;
+        todayDisc += b.totalDiscount;
+        for (final item in b.items) {
+          // Topping đếm riêng, không gộp vào món gốc
+          for (final part in splitLineParts(item, mainKey: item.name, mainUnitCost: 0)) {
+            prodMap[part.name] = (prodMap[part.name] ?? 0) + part.quantity;
+          }
+        }
+      }
+      for (int i = 0; i < 7; i++) {
+        final td = trendDays[i];
+        if (dt.year == td.year && dt.month == td.month && dt.day == td.day) {
+          trendRevs[i] += b.finalAmount;
+        }
+      }
+    }
+
+    final sortedProds = prodMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    _cachedTodayPaidBills = todayPaid;
+    _cachedTodayRevenue = todayRev;
+    _cachedTodayDiscounts = todayDisc;
+    _cachedTopProductsToday = Map.fromEntries(sortedProds.take(5));
+    _cachedSevenDayTrend = List.generate(7, (i) => {
+      'label': DateFormat('dd/MM').format(trendDays[i]),
+      'revenue': trendRevs[i],
+    });
+
+    int servingTotal = 0;
+    int occupied = 0;
+    for (final t in _tables) {
+      if (t.inUse) {
+        occupied++;
+        if (!t.isMerged) servingTotal += t.payableTotal;
+      }
+    }
+    _cachedServingTablesReset(servingTotal, occupied);
+
+    _cachedPendingOnlineOrders = _onlineOrders.where((o) => o.isPending).length;
+
+    if (_canViewAudit) {
+      int susp = 0;
+      for (final l in _auditLogs) {
+        if (!l.isSuspicious) continue;
+        final dt = DateTime.fromMillisecondsSinceEpoch(BusinessDay.shiftMs(l.timestamp));
+        if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+          susp++;
+        }
+      }
+      _cachedTodaySuspiciousCount = susp;
+    } else {
+      _cachedTodaySuspiciousCount = 0;
+    }
   }
 
-  int get _todayRevenue => _todayPaidBills.fold(0, (s, b) => s + b.finalAmount);
-  int get _todayServingTotal => _tables.where((t) => t.inUse && !t.isMerged).fold<int>(0, (s, t) => s + t.payableTotal);
-  int get _todayDiscounts => _todayPaidBills.fold(0, (s, b) => s + b.totalDiscount);
-  int get _occupiedTables => _tables.where((t) => t.inUse).length;
-  int get _pendingOnlineOrders => _onlineOrders.where((o) => o.isPending).length;
+  void _cachedServingTablesReset(int servingTotal, int occupied) {
+    _cachedTodayServingTotal = servingTotal;
+    _cachedOccupiedTables = occupied;
+  }
+
+  List<BillModel> get _todayPaidBills {
+    _ensureMetricsCache();
+    return _cachedTodayPaidBills;
+  }
+
+  int get _todayRevenue {
+    _ensureMetricsCache();
+    return _cachedTodayRevenue;
+  }
+
+  int get _todayServingTotal {
+    _ensureMetricsCache();
+    return _cachedTodayServingTotal;
+  }
+
+  int get _todayDiscounts {
+    _ensureMetricsCache();
+    return _cachedTodayDiscounts;
+  }
+
+  int get _occupiedTables {
+    _ensureMetricsCache();
+    return _cachedOccupiedTables;
+  }
+
+  int get _pendingOnlineOrders {
+    _ensureMetricsCache();
+    return _cachedPendingOnlineOrders;
+  }
 
   int get _todaySuspiciousCount {
-    if (!_canViewAudit) return 0;
-    final now = BusinessDay.now();
-    return _auditLogs.where((l) {
-      final dt = DateTime.fromMillisecondsSinceEpoch(BusinessDay.shiftMs(l.timestamp));
-      final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
-      return isToday && l.isSuspicious;
-    }).length;
+    _ensureMetricsCache();
+    return _cachedTodaySuspiciousCount;
   }
 
   // 7-day revenue trend data
   List<Map<String, dynamic>> get _sevenDayTrend {
-    final now = BusinessDay.now();
-    return List.generate(7, (i) {
-      final targetDate = now.subtract(Duration(days: 6 - i));
-      final dayBills = _bills.where((b) {
-        if (b.status != 'PAID') return false;
-        final dt = DateTime.fromMillisecondsSinceEpoch(b.businessTimeMs);
-        return dt.year == targetDate.year && dt.month == targetDate.month && dt.day == targetDate.day;
-      });
-      final revenue = dayBills.fold(0, (s, b) => s + b.finalAmount);
-      return {
-        'label': DateFormat('dd/MM').format(targetDate),
-        'revenue': revenue,
-      };
-    });
+    _ensureMetricsCache();
+    return _cachedSevenDayTrend;
   }
 
   Map<String, int> get _topProductsToday {
-    final map = <String, int>{};
-    for (final b in _todayPaidBills) {
-      for (final item in b.items) {
-        // Topping đếm riêng, không gộp vào món gốc
-        for (final part in splitLineParts(item, mainKey: item.name, mainUnitCost: 0)) {
-          map[part.name] = (map[part.name] ?? 0) + part.quantity;
-        }
-      }
-    }
-    final sorted = map.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-    return Map.fromEntries(sorted.take(5));
+    _ensureMetricsCache();
+    return _cachedTopProductsToday;
   }
 
   @override
@@ -177,10 +307,17 @@ class _OverviewTabState extends State<OverviewTab> {
       return Center(child: CircularProgressIndicator(color: context.tc.primary));
     }
 
+    _ensureMetricsCache();
+    final topEntries = _topProductsToday.entries.toList();
+
     return RefreshIndicator(
       color: context.tc.primary,
       onRefresh: () async {
-        setState(() {});
+        if (widget.onRefresh != null) {
+          await widget.onRefresh!();
+        } else {
+          setState(() {});
+        }
       },
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
@@ -396,7 +533,7 @@ class _OverviewTabState extends State<OverviewTab> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                if (_topProductsToday.isEmpty)
+                if (topEntries.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Center(
@@ -409,14 +546,14 @@ class _OverviewTabState extends State<OverviewTab> {
                 else
                   Column(
                     children: [
-                      for (int i = 0; i < _topProductsToday.entries.length; i++) ...[
+                      for (int i = 0; i < topEntries.length; i++) ...[
                         _buildTopItemRow(
                           rank: i + 1,
-                          name: _topProductsToday.entries.elementAt(i).key,
-                          count: _topProductsToday.entries.elementAt(i).value,
-                          maxCount: _topProductsToday.values.first,
+                          name: topEntries[i].key,
+                          count: topEntries[i].value,
+                          maxCount: topEntries.first.value,
                         ),
-                        if (i < _topProductsToday.length - 1) const Divider(height: 14),
+                        if (i < topEntries.length - 1) const Divider(height: 14),
                       ],
                     ],
                   ),

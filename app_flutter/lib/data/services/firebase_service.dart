@@ -114,6 +114,7 @@ class FirebaseService {
 
   void clearSession() {
     _currentStoreCode = 'TRAM01';
+    _orderRepo.clearProductsCache();
     _reportRepo.clearSession();
     _syncDependentServices();
   }
@@ -578,12 +579,14 @@ class FirebaseService {
     String? note,
     String? orderedBy,
     String? orderedByName,
+    List<ProductModel>? products,
   }) => _orderRepo.sendOrderToKitchen(
         table: table,
         items: items,
         note: note,
         orderedBy: orderedBy,
         orderedByName: orderedByName,
+        products: products,
       );
 
   Future<void> markKitchenOrderDone(String key) => _orderRepo.markKitchenOrderDone(key);

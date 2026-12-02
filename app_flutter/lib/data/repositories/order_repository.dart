@@ -366,21 +366,115 @@ class OrderRepository {
             return t;
           },
         );
+        for (final t in list) {
+          if (t.isAutoSplit) _tryRemoveInactiveSplitTable(t);
+        }
         return normalizeTablesList(list);
       }
       return <TableModel>[];
     });
   }
 
+  /// Thời gian chờ tối thiểu sau khi đóng đơn trước khi xóa node bàn tách tự động trên RTDB,
+  /// đủ để chặn mọi giao dịch ghi muộn từ máy khác nhưng không làm node phình tích lũy.
+  static const int splitTableClosedGraceMs = 10 * 60 * 1000;
+
+  final Map<String, int> _splitTableFirstEmptyAt = <String, int>{};
+  final Set<String> _splitRemovalInFlight = <String>{};
+
+  static DateTime? _parseBillIdDate(String? billId) {
+    if (billId == null) return null;
+    final m = RegExp(r'^(?:HD|OD)-(\d{2})(\d{2})(\d{2})').firstMatch(billId.trim());
+    if (m == null) return null;
+    final yy = int.tryParse(m.group(1)!);
+    final mm = int.tryParse(m.group(2)!);
+    final dd = int.tryParse(m.group(3)!);
+    if (yy == null || mm == null || dd == null || mm < 1 || mm > 12 || dd < 1 || dd > 31) {
+      return null;
+    }
+    final dt = DateTime(2000 + yy, mm, dd);
+    if (dt.year != 2000 + yy || dt.month != mm || dt.day != dd) return null;
+    return dt;
+  }
+
+  /// Kiểm tra thuần khiết xem một node bàn tách tự động đã an toàn để xóa khỏi Firebase chưa.
+  static bool shouldRemoveInactiveSplitTable(
+    TableModel table, {
+    int? nowMs,
+    int graceMs = splitTableClosedGraceMs,
+    int? firstSeenEmptyAtMs,
+  }) {
+    if (!table.isAutoSplit ||
+        table.inUse ||
+        table.isReserved ||
+        table.isActivelyOrdering(nowMs: nowMs) ||
+        table.currentItems.isNotEmpty) {
+      return false;
+    }
+    final closedId = table.closedBillId?.trim();
+    if (closedId == null || closedId.isEmpty) {
+      return true;
+    }
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final closedAt = table.closedAt;
+    if (closedAt != null && closedAt > 0) {
+      return (now - closedAt) >= graceMs;
+    }
+    // Dữ liệu cũ trước khi có closedAt: nếu mã đơn từ ngày trước hôm nay thì dọn ngay.
+    final nowDt = DateTime.fromMillisecondsSinceEpoch(now);
+    final todayStart = DateTime(nowDt.year, nowDt.month, nowDt.day);
+    final billDate = _parseBillIdDate(closedId);
+    if (billDate != null && billDate.isBefore(todayStart)) {
+      return true;
+    }
+    if (firstSeenEmptyAtMs != null && firstSeenEmptyAtMs > 0) {
+      return (now - firstSeenEmptyAtMs) >= graceMs;
+    }
+    return false;
+  }
+
   void _tryRemoveInactiveSplitTable(TableModel table) {
-    if (table.closedBillId != null && table.closedBillId!.isNotEmpty) {
-      // Giữ lại node bàn đã dọn kèm closedBillId trên Firebase để chặn lần ghi muộn từ máy khác
-      // làm sống lại đơn vừa thanh toán / hủy; normalizeTablesList đã tự ẩn bàn tách trống.
+    final key = (table.dbKey != null && table.dbKey!.isNotEmpty) ? table.dbKey! : table.firebaseKey;
+    final trackingKey = '$_currentStoreCode::$key';
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    if (!table.isAutoSplit ||
+        table.inUse ||
+        table.isReserved ||
+        table.isActivelyOrdering(nowMs: now) ||
+        table.currentItems.isNotEmpty) {
+      _splitTableFirstEmptyAt.remove(trackingKey);
       return;
     }
-    if (table.isAutoSplit && !table.inUse && !table.isReserved && !table.isActivelyOrdering()) {
-      unawaited(tablesRef.child(table.firebaseKey).remove().catchError((_) {}));
+
+    final firstSeen = _splitTableFirstEmptyAt.putIfAbsent(trackingKey, () => now);
+    if (!shouldRemoveInactiveSplitTable(table, nowMs: now, firstSeenEmptyAtMs: firstSeen)) {
+      return;
     }
+    if (!_splitRemovalInFlight.add(trackingKey)) {
+      return;
+    }
+
+    // Xóa nguyên tử qua transaction để không bao giờ xóa nhầm bàn vừa có khách ngồi lại.
+    unawaited(
+      tablesRef.child(key).runTransaction((Object? currentValue) {
+        if (currentValue is! Map) {
+          return Transaction.abort();
+        }
+        final serverTable = TableModel.fromMap(currentValue, key);
+        final txNow = DateTime.now().millisecondsSinceEpoch;
+        if (!shouldRemoveInactiveSplitTable(serverTable, nowMs: txNow, firstSeenEmptyAtMs: firstSeen)) {
+          return Transaction.abort();
+        }
+        return Transaction.success(null);
+      }).then((res) {
+        if (res.committed) {
+          _splitTableFirstEmptyAt.remove(trackingKey);
+        }
+      }).catchError((_) {}).whenComplete(() {
+        _splitRemovalInFlight.remove(trackingKey);
+      }),
+    );
   }
 
   /// Lưu bàn. Lỗi thật được ném ra ([DataWriteException]); nếu mất mạng thì dữ liệu được
@@ -766,6 +860,7 @@ class OrderRepository {
     dst.orderingByName = src.orderingByName;
     dst.orderingAt = src.orderingAt;
     dst.closedBillId = src.closedBillId ?? dst.closedBillId;
+    dst.closedAt = src.closedAt ?? dst.closedAt;
     // Trạng thái lấy từ server → nhớ làm bản gốc cho lần lưu gộp sau
     if (src.syncedOrderJson != null) {
       dst.syncedOrderJson = src.syncedOrderJson;
@@ -2026,39 +2121,60 @@ class OrderRepository {
       _changeLegacyPromotionUsage(_currentStoreCode, promoId, 1);
 
   // ==================== PRODUCTS & CATEGORIES ====================
+  // Cache danh sách món theo chi nhánh trong bộ nhớ (cập nhật từ stream/get, dùng lại khi gửi bếp)
+  final Map<String, List<ProductModel>> _productsCache = {};
+
+  String _resolveStoreCode(String? storeCode) =>
+      (storeCode != null && storeCode.trim().isNotEmpty)
+          ? storeCode.trim().toUpperCase()
+          : _currentStoreCode;
+
+  List<ProductModel> cachedProducts({String? storeCode}) =>
+      _productsCache[_resolveStoreCode(storeCode)] ?? const <ProductModel>[];
+
+  void clearProductsCache() {
+    _productsCache.clear();
+    _splitTableFirstEmptyAt.clear();
+    _splitRemovalInFlight.clear();
+  }
+
   DatabaseReference getProductsRef([String? storeCode]) {
-    final sc = (storeCode != null && storeCode.trim().isNotEmpty)
-        ? storeCode.trim().toUpperCase()
-        : _currentStoreCode;
+    final sc = _resolveStoreCode(storeCode);
     return _root.child('stores').child(sc).child('products');
   }
 
   DatabaseReference getCategoriesRef([String? storeCode]) {
-    final sc = (storeCode != null && storeCode.trim().isNotEmpty)
-        ? storeCode.trim().toUpperCase()
-        : _currentStoreCode;
+    final sc = _resolveStoreCode(storeCode);
     return _root.child('stores').child(sc).child('categories');
   }
 
   Stream<List<ProductModel>> productsStream({String? storeCode}) {
-    final ref = getProductsRef(storeCode);
+    final sc = _resolveStoreCode(storeCode);
+    final ref = getProductsRef(sc);
     return ref.onValue.map<List<ProductModel>>((event) {
       if (event.snapshot.exists && event.snapshot.value != null) {
-        return _parseList<ProductModel>(event.snapshot.value, (k, v) => ProductModel.fromMap(v, k.toString()))
+        final list = _parseList<ProductModel>(event.snapshot.value, (k, v) => ProductModel.fromMap(v, k.toString()))
           ..sort((a, b) => a.name.compareTo(b.name));
+        _productsCache[sc] = list;
+        return list;
       }
+      _productsCache[sc] = const <ProductModel>[];
       return <ProductModel>[];
     }).handleError((_) => <ProductModel>[]);
   }
 
   Future<List<ProductModel>> getProducts({String? storeCode}) async {
+    final sc = _resolveStoreCode(storeCode);
     try {
-      final ref = getProductsRef(storeCode);
+      final ref = getProductsRef(sc);
       final snap = await ref.get().timeout(const Duration(seconds: 3));
       if (snap.exists && snap.value != null) {
-        return _parseList<ProductModel>(snap.value, (k, v) => ProductModel.fromMap(v, k.toString()))
+        final list = _parseList<ProductModel>(snap.value, (k, v) => ProductModel.fromMap(v, k.toString()))
           ..sort((a, b) => a.name.compareTo(b.name));
+        _productsCache[sc] = list;
+        return list;
       }
+      _productsCache[sc] = const <ProductModel>[];
       return <ProductModel>[];
     } catch (_) {
       return <ProductModel>[];
@@ -2590,12 +2706,36 @@ class OrderRepository {
     await _commitWrite(kitchenOrdersRef.child(key).set(order.toMap()), 'phiếu bếp bàn ${order.tableName}');
   }
 
+  /// Tạo payload món gửi bếp, gắn `kitchenGroup` từ danh mục có sẵn trên món hoặc danh sách món trong bộ nhớ.
+  static List<Map<String, dynamic>> buildKitchenItemsPayload(
+    List<OrderItemModel> unsent,
+    List<ProductModel> products,
+  ) {
+    // Món tạo từ web có id = 0 (dùng chung productId 0) → chỉ tin id > 0, còn lại tra theo tên món
+    final categoryById = <int, String>{
+      for (final p in products)
+        if (p.id > 0) p.id: p.category,
+    };
+    final categoryByName = <String, String>{
+      for (final p in products) p.name.trim().toLowerCase(): p.category,
+    };
+    return unsent.map((e) {
+      final m = e.toMap();
+      final cat = categoryByName[e.name.trim().toLowerCase()] ?? categoryById[e.productId];
+      if (cat != null && cat.trim().isNotEmpty) {
+        m['kitchenGroup'] = kitchenGroupOfCategory(cat);
+      }
+      return m;
+    }).toList();
+  }
+
   Future<void> sendOrderToKitchen({
     required TableModel table,
     required List<OrderItemModel> items,
     String? note,
     String? orderedBy,
     String? orderedByName,
+    List<ProductModel>? products,
   }) async {
     final unsent = items.where((i) => !i.isSentKitchen).toList();
     if (unsent.isEmpty) return;
@@ -2604,21 +2744,11 @@ class OrderRepository {
     final staffUser = orderedBy ?? currentUser?.username;
     final staffName = orderedByName ?? currentUser?.fullName;
 
-    // Gắn nhóm bếp (nước/bánh) cho từng món để bếp có thể xong từng phần. Lỗi → không gắn (xong cả đơn).
-    Map<int, String> categoryById = {};
-    Map<String, String> categoryByName = {};
-    try {
-      final prods = await getProducts();
-      // Món tạo từ web có id = 0 (dùng chung productId 0) → chỉ tin id > 0, còn lại tra theo tên món
-      categoryById = {for (final p in prods) if (p.id > 0) p.id: p.category};
-      categoryByName = {for (final p in prods) p.name.trim().toLowerCase(): p.category};
-    } catch (_) {}
-    final kitchenItems = unsent.map((e) {
-      final m = e.toMap();
-      final cat = categoryByName[e.name.trim().toLowerCase()] ?? categoryById[e.productId];
-      if (cat != null) m['kitchenGroup'] = kitchenGroupOfCategory(cat);
-      return m;
-    }).toList();
+    // Dùng danh sách món đã nạp trong bộ nhớ (tránh tải toàn bộ node products kèm ảnh mỗi lần gửi bếp).
+    final prods = (products != null && products.isNotEmpty)
+        ? products
+        : (_productsCache[_resolveStoreCode(null)] ?? const <ProductModel>[]);
+    final kitchenItems = buildKitchenItemsPayload(unsent, prods);
 
     final kitchenOrder = KitchenOrderModel(
       tableName: table.name,

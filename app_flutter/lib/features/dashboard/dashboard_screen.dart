@@ -1,4 +1,5 @@
 // lib/features/dashboard/dashboard_screen.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -25,6 +26,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<BillModel> _bills = [];
   List<TableModel> _tables = [];
   bool _loading = false;
+  StreamSubscription<List<BillModel>>? _billsSub;
+  StreamSubscription<List<TableModel>>? _tablesSub;
 
   @override
   void initState() {
@@ -32,11 +35,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadData();
   }
 
+  @override
+  void dispose() {
+    _billsSub?.cancel();
+    _tablesSub?.cancel();
+    super.dispose();
+  }
+
   void _loadData() {
-    _fb.myBillsStream().listen((b) {
+    _billsSub?.cancel();
+    _tablesSub?.cancel();
+    _billsSub = _fb.myBillsStream().listen((b) {
       if (mounted) setState(() { _bills = b; _loading = false; });
     });
-    _fb.tablesStream().listen((t) {
+    _tablesSub = _fb.tablesStream().listen((t) {
       if (mounted) setState(() => _tables = t);
     }, onError: (Object e) => debugPrint('Lỗi tải danh sách bàn: $e'));
   }

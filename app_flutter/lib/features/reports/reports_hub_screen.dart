@@ -126,6 +126,30 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
   // Lọc trạng thái cho báo cáo hóa đơn: ALL | PAID (Hoàn thành) | CANCELLED (Đã hủy)
   String _billStatusFilter = 'ALL';
 
+  // Memoization cache để build() không duyệt lại toàn bộ hóa đơn nhiều lần
+  List<BillModel>? _memoStaffBills;
+  List<CashShiftModel>? _memoStaffShifts;
+  List<UserModel>? _memoStaffUsers;
+  List<StaffFilterOption> _cachedStaffFilterOptions = const [];
+
+  List<BillModel>? _memoFilterBills;
+  List<StaffFilterOption>? _memoFilterStaffOpts;
+  ReportKind? _memoFilterKind;
+  DateTime? _memoFilterStart;
+  DateTime? _memoFilterEnd;
+  String? _memoFilterShiftId;
+  String? _memoFilterStaff;
+  List<BillModel> _cachedCurrentBills = const [];
+
+  List<BillModel>? _memoPrevBills;
+  List<StaffFilterOption>? _memoPrevStaffOpts;
+  ReportKind? _memoPrevKind;
+  DateTime? _memoPrevStart;
+  DateTime? _memoPrevEnd;
+  String? _memoPrevShiftId;
+  String? _memoPrevStaff;
+  List<BillModel> _cachedPreviousBills = const [];
+
   @override
   void initState() {
     super.initState();
@@ -285,6 +309,15 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
 
   /// Danh sách nhân viên đầy đủ và không trùng lặp (hiển thị Họ và tên thay vì username)
   List<StaffFilterOption> get _staffFilterOptions {
+    if (identical(_memoStaffBills, _allBills) &&
+        identical(_memoStaffShifts, _allShifts) &&
+        identical(_memoStaffUsers, _userList)) {
+      return _cachedStaffFilterOptions;
+    }
+    _memoStaffBills = _allBills;
+    _memoStaffShifts = _allShifts;
+    _memoStaffUsers = _userList;
+
     final userToFull = <String, String>{};
     final fullToUser = <String, String>{};
 
@@ -379,7 +412,8 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
     }
 
     list.sort((a, b) => a.displayName.compareTo(b.displayName));
-    return list;
+    _cachedStaffFilterOptions = list;
+    return _cachedStaffFilterOptions;
   }
 
   /// Lọc danh sách hóa đơn theo Store, Ngày, Ca và Nhân viên
@@ -431,14 +465,52 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
   static const _goodsKinds = {ReportKind.category, ReportKind.product, ReportKind.billItems};
 
   /// Danh sách hóa đơn của kỳ hiện tại
-  List<BillModel> get _currentBills => _filterBills(_allBills);
+  List<BillModel> get _currentBills {
+    final opts = _staffFilterOptions;
+    if (identical(_memoFilterBills, _allBills) &&
+        identical(_memoFilterStaffOpts, opts) &&
+        _memoFilterKind == _selectedKind &&
+        _memoFilterStart == _startDate &&
+        _memoFilterEnd == _endDate &&
+        _memoFilterShiftId == _selectedShiftId &&
+        _memoFilterStaff == _selectedStaff) {
+      return _cachedCurrentBills;
+    }
+    _memoFilterBills = _allBills;
+    _memoFilterStaffOpts = opts;
+    _memoFilterKind = _selectedKind;
+    _memoFilterStart = _startDate;
+    _memoFilterEnd = _endDate;
+    _memoFilterShiftId = _selectedShiftId;
+    _memoFilterStaff = _selectedStaff;
+    _cachedCurrentBills = _filterBills(_allBills);
+    return _cachedCurrentBills;
+  }
 
   /// Danh sách hóa đơn của kỳ trước (để so sánh tăng trưởng)
   List<BillModel> get _previousBills {
+    final opts = _staffFilterOptions;
+    if (identical(_memoPrevBills, _allBills) &&
+        identical(_memoPrevStaffOpts, opts) &&
+        _memoPrevKind == _selectedKind &&
+        _memoPrevStart == _startDate &&
+        _memoPrevEnd == _endDate &&
+        _memoPrevShiftId == _selectedShiftId &&
+        _memoPrevStaff == _selectedStaff) {
+      return _cachedPreviousBills;
+    }
+    _memoPrevBills = _allBills;
+    _memoPrevStaffOpts = opts;
+    _memoPrevKind = _selectedKind;
+    _memoPrevStart = _startDate;
+    _memoPrevEnd = _endDate;
+    _memoPrevShiftId = _selectedShiftId;
+    _memoPrevStaff = _selectedStaff;
     final days = _endDate.difference(_startDate).inDays + 1;
     final prevEnd = _startDate.subtract(const Duration(days: 1));
     final prevStart = prevEnd.subtract(Duration(days: days - 1));
-    return _filterBills(_allBills, customStart: prevStart, customEnd: prevEnd);
+    _cachedPreviousBills = _filterBills(_allBills, customStart: prevStart, customEnd: prevEnd);
+    return _cachedPreviousBills;
   }
 
   /// Ca làm việc trong kỳ

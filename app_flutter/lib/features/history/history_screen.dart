@@ -30,10 +30,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String _selectedStatus = 'ALL'; // 'ALL', 'PAID', 'CANCELLED'
 
   List<BillModel> _currentFiltered = [];
+  late final Stream<List<BillModel>> _billsStream;
 
   @override
   void initState() {
     super.initState();
+    _billsStream = _fb.myBillsStream();
     if (_auth.canViewAllBillsHistory) _loadActiveUsernames();
   }
 
@@ -108,7 +110,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ],
       ),
       body: StreamBuilder<List<BillModel>>(
-        stream: _fb.myBillsStream(),
+        stream: _billsStream,
         initialData: const [],
         builder: (context, snapshot) {
           final streamBills = snapshot.data ?? [];

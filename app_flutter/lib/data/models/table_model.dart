@@ -45,6 +45,9 @@ class TableModel {
   /// lại bàn với đúng mã này → đơn đã thanh toán không thể "sống lại" do một lần lưu bàn cũ tới muộn.
   String? closedBillId;
 
+  /// Thời điểm đóng đơn cuối cùng trên bàn (epoch ms) để dọn an toàn các bàn tách tự động sau grace window.
+  int? closedAt;
+
   // Đặt bàn trước KiotViet (Reservations)
   bool isReserved;
   String? reservationCustomer;
@@ -105,6 +108,7 @@ class TableModel {
     this.currentBillId,
     this.currentOrderCode,
     this.closedBillId,
+    this.closedAt,
     this.isReserved = false,
     this.reservationCustomer,
     this.reservationPhone,
@@ -294,6 +298,14 @@ class TableModel {
       }
     }
 
+    int? closedAt;
+    final rawClosedAt = map['closedAt'];
+    if (rawClosedAt is num) {
+      closedAt = rawClosedAt.toInt();
+    } else if (rawClosedAt != null) {
+      closedAt = int.tryParse(rawClosedAt.toString());
+    }
+
     return TableModel(
       name: name,
       zone: zone,
@@ -303,6 +315,7 @@ class TableModel {
       currentBillId: map['currentBillId']?.toString(),
       currentOrderCode: map['currentOrderCode']?.toString(),
       closedBillId: nz(map['closedBillId']),
+      closedAt: closedAt,
       isReserved: isReserved,
       reservationCustomer: map['reservationCustomer']?.toString(),
       reservationPhone: map['reservationPhone']?.toString(),
@@ -348,6 +361,7 @@ class TableModel {
     if (currentBillId != null) 'currentBillId': currentBillId,
     if (currentOrderCode != null) 'currentOrderCode': currentOrderCode,
     if (closedBillId != null && closedBillId!.isNotEmpty) 'closedBillId': closedBillId,
+    if (closedAt != null && closedAt! > 0) 'closedAt': closedAt,
     'isReserved': isReserved,
     if (reservationCustomer != null) 'reservationCustomer': reservationCustomer,
     if (reservationPhone != null) 'reservationPhone': reservationPhone,
@@ -504,7 +518,10 @@ class TableModel {
     syncedMeta = null;
     openedAt = null;
     guestCount = null;
-    if (currentBillId != null && currentBillId!.isNotEmpty) closedBillId = currentBillId;
+    if (currentBillId != null && currentBillId!.isNotEmpty) {
+      closedBillId = currentBillId;
+      closedAt = DateTime.now().millisecondsSinceEpoch;
+    }
     currentBillId = null;
     currentOrderCode = null;
     mergedIntoTable = null;

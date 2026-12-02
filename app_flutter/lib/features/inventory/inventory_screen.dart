@@ -31,11 +31,19 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
   String _catalogSearch = '';
   String _catalogFilterKind = 'ALL';
   List<CatalogItemModel> _lastLoadedItems = [];
+  late final Stream<List<CatalogItemModel>> _catalogStream;
+  late final Stream<List<StockBalanceModel>> _balancesStream;
+  late final Stream<List<InventoryDocumentModel>> _documentsStream;
+  late final Stream<List<SupplierModel>> _suppliersStream;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 4, vsync: this);
+    _catalogStream = _inventoryService.catalogItemsStream();
+    _balancesStream = _inventoryService.stockBalancesStream();
+    _documentsStream = _inventoryService.inventoryDocumentsStream();
+    _suppliersStream = _inventoryService.suppliersStream();
   }
 
   @override
@@ -159,7 +167,7 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
 
   Widget _buildCatalogTab() {
     return StreamBuilder<List<CatalogItemModel>>(
-      stream: _inventoryService.catalogItemsStream(),
+      stream: _catalogStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
@@ -313,7 +321,7 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
 
   Widget _buildStockTab() {
     return StreamBuilder<List<StockBalanceModel>>(
-      stream: _inventoryService.stockBalancesStream(),
+      stream: _balancesStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
@@ -492,7 +500,7 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
         _auth.can(AppPermissions.createWaste);
 
     return StreamBuilder<List<InventoryDocumentModel>>(
-      stream: _inventoryService.inventoryDocumentsStream(),
+      stream: _documentsStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
@@ -621,7 +629,7 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
 
   Widget _buildSuppliersTab() {
     return StreamBuilder<List<SupplierModel>>(
-      stream: _inventoryService.suppliersStream(),
+      stream: _suppliersStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());

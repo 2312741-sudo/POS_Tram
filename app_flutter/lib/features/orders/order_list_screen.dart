@@ -1,4 +1,5 @@
 // lib/features/orders/order_list_screen.dart
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -18,6 +19,7 @@ import 'widgets/item_option_pickers.dart';
 import '../../core/utils/format_utils.dart';
 import '../cash_shift/cash_shift_dialog.dart';
 import '../../core/domain/product_availability.dart';
+import '../../core/utils/base64_image_cache.dart';
 import '../kitchen/sold_out_actions.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -43,6 +45,8 @@ class _OrderListScreenState extends State<OrderListScreen> {
   bool _loading = false;
   bool _isShiftOpen = false;
   final _searchCtrl = TextEditingController();
+  StreamSubscription<List<CashShiftModel>>? _shiftSub;
+  final List<StreamSubscription<dynamic>> _dataSubs = [];
   String? _sessionBillId;
   bool _startedAsNewOrder = false;
 
@@ -60,7 +64,7 @@ class _OrderListScreenState extends State<OrderListScreen> {
     // Carry over existing order items from table
     _cart = List.from(widget.table.currentItems);
 
-    _fb.cashShiftsStream().listen((shifts) {
+    _shiftSub = _fb.cashShiftsStream().listen((shifts) {
       final openOne = shifts.where((s) => s.isOpen).firstOrNull;
       if (mounted) {
         setState(() => _isShiftOpen = openOne != null);
@@ -109,6 +113,11 @@ class _OrderListScreenState extends State<OrderListScreen> {
 
   @override
   void dispose() {
+    _shiftSub?.cancel();
+    for (final s in _dataSubs) {
+      s.cancel();
+    }
+    _dataSubs.clear();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -117,20 +126,24 @@ class _OrderListScreenState extends State<OrderListScreen> {
   List<CampaignModel> _campaigns = [];
 
   void _loadData() {
+    for (final s in _dataSubs) {
+      s.cancel();
+    }
+    _dataSubs.clear();
     final storeCode = _auth.currentStoreCode;
-    CampaignService().campaignsStream().listen((list) {
+    _dataSubs.add(CampaignService().campaignsStream().listen((list) {
       if (mounted) _campaigns = list.where((c) => c.active).toList();
-    }, onError: (_) {});
-    _fb.productsStream(storeCode: storeCode).listen((products) {
+    }, onError: (_) {}));
+    _dataSubs.add(_fb.productsStream(storeCode: storeCode).listen((products) {
       if (mounted) setState(() { _products = products; _loading = false; });
-    });
-    _fb.categoriesStream(storeCode: storeCode).listen((cats) {
+    }));
+    _dataSubs.add(_fb.categoriesStream(storeCode: storeCode).listen((cats) {
       if (mounted) setState(() => _categories = cats);
-    });
-    _fb.itemCatalogStream(storeCode: storeCode).listen((c) {
+    }));
+    _dataSubs.add(_fb.itemCatalogStream(storeCode: storeCode).listen((c) {
       if (mounted) setState(() => _catalog = c);
-    });
-    _fb.productNotesStream(storeCode: storeCode).listen((notes) {
+    }));
+    _dataSubs.add(_fb.productNotesStream(storeCode: storeCode).listen((notes) {
       if (mounted) {
         final list = notes
             .map((n) => n['text']?.toString() ?? n['name']?.toString() ?? '')
@@ -138,7 +151,7 @@ class _OrderListScreenState extends State<OrderListScreen> {
             .toList();
         setState(() => _backendNotePresets = list);
       }
-    });
+    }));
   }
 
   List<ProductModel> get _filteredProducts {
@@ -1178,7 +1191,7 @@ class _ProductListRow extends StatelessWidget {
                     width: 58,
                     height: 58,
                     child: (product.imageBase64 != null && product.imageBase64!.isNotEmpty)
-                        ? _buildBase64Image(context, product.imageBase64!)
+                        ? _buildBase64Image(context, '${product.id}_${product.code}_${product.name}', product.imageBase64!)
                         : (product.assetPath != null
                             ? Image.asset(
                                 product.assetPath!,
@@ -1382,23 +1395,19 @@ class _ProductListRow extends StatelessWidget {
     );
   }
 
-  Widget _buildBase64Image(BuildContext context, String base64) {
-    try {
-      final String cleanBase64 = base64.contains(',') ? base64.split(',').last : base64;
-      final bytes = base64Decode(cleanBase64);
-      return Image.memory(
-        bytes,
-        fit: BoxFit.cover,
-        width: 58,
-        height: 58,
-        errorBuilder: (_, __, ___) => Center(
-          child: Icon(LucideIcons.utensils, color: context.tc.primary, size: 28),
-        ),
-      );
-    } catch (_) {
-      return Center(
-        child: Icon(LucideIcons.utensils, color: context.tc.primary, size: 28),
-      );
-    }
+  Widget _buildBase64Image(BuildContext context, String itemKey, String base64) {
+    final fallback = Center(
+      child: Icon(LucideIcons.utensils, color: context.tc.primary, size: 28),
+    );
+    final bytes = Base64ImageCache.decode(itemKey, base64);
+    if (bytes == null) return fallback;
+    return Image.memory(
+      bytes,
+      fit: BoxFit.cover,
+      width: 58,
+      height: 58,
+      gaplessPlayback: true,
+      errorBuilder: (_, __, ___) => fallback,
+    );
   }
 }

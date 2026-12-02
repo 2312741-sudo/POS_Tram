@@ -1,4 +1,5 @@
 // lib/features/online_orders/online_order_screen.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -23,12 +24,13 @@ class _OnlineOrderScreenState extends State<OnlineOrderScreen> with SingleTicker
   final _fb = FirebaseService();
   List<OnlineOrderModel> _orders = [];
   late TabController _tabCtrl;
+  StreamSubscription<List<OnlineOrderModel>>? _ordersSub;
 
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 3, vsync: this);
-    _fb.onlineOrdersStream().listen((orders) {
+    _ordersSub = _fb.onlineOrdersStream().listen((orders) {
       if (mounted) {
         final hadPending = _orders.where((o) => o.isPending).length;
         setState(() => _orders = orders);
@@ -42,6 +44,7 @@ class _OnlineOrderScreenState extends State<OnlineOrderScreen> with SingleTicker
 
   @override
   void dispose() {
+    _ordersSub?.cancel();
     _tabCtrl.dispose();
     super.dispose();
   }

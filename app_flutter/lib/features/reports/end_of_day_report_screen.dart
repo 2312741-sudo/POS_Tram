@@ -67,6 +67,34 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
   String _productViewMode = 'AMOUNT'; // 'AMOUNT' (Số tiền bán) or 'QUANTITY' (Số lượng bán)
   String _productSection = 'SERVING'; // 'SERVING' (Đang phục vụ) or 'SOLD' (Đã bán ra)
 
+  // Memoization cho các phép tính nặng trong build()
+  List<BillModel>? _memoBills;
+  List<TableModel>? _memoTables;
+  Map<int, ProductModel>? _memoProductsMap;
+  Set<String>? _memoActiveStaffNames;
+  String? _memoRange;
+  DateTime? _memoCustomStart;
+  DateTime? _memoCustomEnd;
+  String? _memoDayKey;
+  List<BillModel> _cachedRangeBills = const [];
+  List<BillModel> _cachedPaidBills = const [];
+  List<BillModel> _cachedCancelledBills = const [];
+  OverviewReportResult? _cachedOverview;
+  List<TableModel> _cachedServingTables = const [];
+  int _cachedServingItemsCount = 0;
+  int _cachedServingEstimatedRevenue = 0;
+  List<String> _cachedStaffList = const [];
+
+  List<BillModel>? _memoProdPaidBills;
+  List<TableModel>? _memoProdServingTables;
+  Map<int, ProductModel>? _memoProdProductsMap;
+  String? _memoProdStaff;
+  String? _memoProdSearch;
+  String? _memoProdSortBy;
+  String? _memoProdViewMode;
+  List<Map<String, dynamic>> _cachedProductSalesList = const [];
+  List<Map<String, dynamic>> _cachedServingProductList = const [];
+
   @override
   void initState() {
     super.initState();
@@ -276,36 +304,121 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
     }
   }
 
-  // Filtered bills
-  List<BillModel> get _rangeBills {
-    return _bills.where((b) {
-      final ts = b.reportTimeMs;
-      return _isWithinRange(ts);
-    }).toList();
-  }
+  void _ensureReportCache() {
+    final dayKey = '${BusinessDay.dateOf(DateTime.now().millisecondsSinceEpoch, BusinessDay.startMinutes)}|${BusinessDay.startMinutes}';
+    if (identical(_memoBills, _bills) &&
+        identical(_memoTables, _tables) &&
+        identical(_memoProductsMap, _productsMap) &&
+        identical(_memoActiveStaffNames, _activeStaffNames) &&
+        _memoRange == _selectedDateRange &&
+        _memoCustomStart == _customStartDate &&
+        _memoCustomEnd == _customEndDate &&
+        _memoDayKey == dayKey) {
+      return;
+    }
+    _memoBills = _bills;
+    _memoTables = _tables;
+    _memoProductsMap = _productsMap;
+    _memoActiveStaffNames = _activeStaffNames;
+    _memoRange = _selectedDateRange;
+    _memoCustomStart = _customStartDate;
+    _memoCustomEnd = _customEndDate;
+    _memoDayKey = dayKey;
 
-  List<BillModel> get _paidBills => ReportCalculator.deduplicateBills(_rangeBills).where((b) => b.status == 'PAID').toList();
-  /// Hóa đơn ĐÃ thanh toán rồi bị hủy (hủy đơn trên bàn khi chưa thanh toán tính vào số món hủy)
-  List<BillModel> get _cancelledBills => ReportCalculator.deduplicateBills(_rangeBills).where((b) => b.isPaidCancel).toList();
+    final rangeBills = _bills.where((b) => _isWithinRange(b.reportTimeMs)).toList();
+    final deduped = ReportCalculator.deduplicateBills(rangeBills);
+    _cachedRangeBills = rangeBills;
+    _cachedPaidBills = deduped.where((b) => b.status == 'PAID').toList();
+    _cachedCancelledBills = deduped.where((b) => b.isPaidCancel).toList();
+    _cachedOverview = ReportCalculator.calculateOverviewReport(rangeBills);
 
-  // Serving tables (current active state)
-  List<TableModel> get _servingTables => _tables.where((t) => t.inUse).toList();
-
-  int get _servingItemsCount {
-    int count = 0;
-    for (final t in _servingTables) {
+    final serving = _tables.where((t) => t.inUse).toList();
+    _cachedServingTables = serving;
+    int itemsCnt = 0;
+    int estRev = 0;
+    for (final t in serving) {
+      estRev += t.payableTotal;
       if (t.currentOrderJson.isNotEmpty) {
         try {
           final list = jsonDecode(t.currentOrderJson);
           if (list is List) {
             for (final it in list) {
-              count += (it['quantity'] as num?)?.toInt() ?? 1;
+              itemsCnt += (it['quantity'] as num?)?.toInt() ?? 1;
             }
           }
         } catch (_) {}
       }
     }
-    return count;
+    _cachedServingItemsCount = itemsCnt;
+    _cachedServingEstimatedRevenue = estRev;
+
+    final Set<String> staffSet = {};
+    for (final b in _bills) {
+      final billStaff = b.staffFullName.isNotEmpty
+          ? b.staffFullName
+          : (b.orderStaffSummary.isNotEmpty ? b.orderStaffSummary : b.staffUsername);
+      if (billStaff.isNotEmpty) staffSet.add(billStaff);
+      for (final it in b.items) {
+        if (it.orderedByName.isNotEmpty) staffSet.add(it.orderedByName);
+      }
+    }
+    final active = _activeStaffNames;
+    final staffList = staffSet
+        .where((n) => active == null || active.contains(n.trim().toLowerCase()))
+        .toList();
+    staffList.sort();
+    _cachedStaffList = staffList;
+  }
+
+  void _ensureProductListsCache() {
+    _ensureReportCache();
+    if (identical(_memoProdPaidBills, _cachedPaidBills) &&
+        identical(_memoProdServingTables, _cachedServingTables) &&
+        identical(_memoProdProductsMap, _productsMap) &&
+        _memoProdStaff == _selectedStaff &&
+        _memoProdSearch == _productSearch &&
+        _memoProdSortBy == _sortBy &&
+        _memoProdViewMode == _productViewMode) {
+      return;
+    }
+    _memoProdPaidBills = _cachedPaidBills;
+    _memoProdServingTables = _cachedServingTables;
+    _memoProdProductsMap = _productsMap;
+    _memoProdStaff = _selectedStaff;
+    _memoProdSearch = _productSearch;
+    _memoProdSortBy = _sortBy;
+    _memoProdViewMode = _productViewMode;
+
+    _cachedProductSalesList = _computeProductSalesList();
+    _cachedServingProductList = _computeServingProductList();
+  }
+
+  // Filtered bills
+  List<BillModel> get _rangeBills {
+    _ensureReportCache();
+    return _cachedRangeBills;
+  }
+
+  List<BillModel> get _paidBills {
+    _ensureReportCache();
+    return _cachedPaidBills;
+  }
+
+  /// Hóa đơn ĐÃ thanh toán rồi bị hủy (hủy đơn trên bàn khi chưa thanh toán tính vào số món hủy)
+  List<BillModel> get _cancelledBills {
+    _ensureReportCache();
+    return _cachedCancelledBills;
+  }
+
+  // Serving tables (current active state)
+  List<TableModel> get _servingTables {
+    _ensureReportCache();
+    return _cachedServingTables;
+  }
+
+  int get _servingItemsCount {
+    _ensureReportCache();
+    return _cachedServingItemsCount;
   }
 
   int get _servingGuestsCount {
@@ -313,10 +426,16 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
   }
 
   /// Tiền bàn đang phục vụ SAU khuyến mãi (size + topping − giảm giá món − khuyến mãi / giảm đơn đang áp)
-  int get _servingEstimatedRevenue => _servingTables.fold(0, (s, t) => s + t.payableTotal);
+  int get _servingEstimatedRevenue {
+    _ensureReportCache();
+    return _cachedServingEstimatedRevenue;
+  }
 
   // ==================== TAB 1: TỔNG HỢP CALCULATIONS ====================
-  OverviewReportResult get _overview => ReportCalculator.calculateOverviewReport(_rangeBills);
+  OverviewReportResult get _overview {
+    _ensureReportCache();
+    return _cachedOverview!;
+  }
 
   int get _grossRevenue => _overview.grossRevenue;
   int get _itemDiscounts => _overview.itemDiscounts;
@@ -359,22 +478,8 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
 
   // Available staff list
   List<String> get _staffList {
-    final Set<String> staffSet = {};
-    for (final b in _bills) {
-      final billStaff = b.staffFullName.isNotEmpty
-          ? b.staffFullName
-          : (b.orderStaffSummary.isNotEmpty ? b.orderStaffSummary : b.staffUsername);
-      if (billStaff.isNotEmpty) staffSet.add(billStaff);
-      for (final it in b.items) {
-        if (it.orderedByName.isNotEmpty) staffSet.add(it.orderedByName);
-      }
-    }
-    final active = _activeStaffNames;
-    final list = staffSet
-        .where((n) => active == null || active.contains(n.trim().toLowerCase()))
-        .toList();
-    list.sort();
-    return list;
+    _ensureReportCache();
+    return _cachedStaffList;
   }
 
   /// Chủ/quản lý: chi tiết ca/két theo từng tài khoản trong kỳ báo cáo (ngoài số gộp ở trên).
@@ -402,6 +507,11 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
 
   // ==================== TAB 3: HÀNG HÓA CALCULATIONS ====================
   List<Map<String, dynamic>> get _productSalesList {
+    _ensureProductListsCache();
+    return _cachedProductSalesList;
+  }
+
+  List<Map<String, dynamic>> _computeProductSalesList() {
     final Map<String, Map<String, dynamic>> productMap = {};
 
     for (final bill in _paidBills) {
@@ -467,6 +577,11 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
   }
 
   List<Map<String, dynamic>> get _servingProductList {
+    _ensureProductListsCache();
+    return _cachedServingProductList;
+  }
+
+  List<Map<String, dynamic>> _computeServingProductList() {
     final Map<String, Map<String, dynamic>> productMap = {};
 
     for (final table in _servingTables) {

@@ -16,7 +16,18 @@ import '../../../core/domain/business_day.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class BillsTab extends StatefulWidget {
-  const BillsTab({super.key});
+  final List<BillModel>? sharedBills;
+  final bool? sharedBillsLoading;
+  final List<TableModel>? sharedTables;
+  final Future<void> Function()? onRefresh;
+
+  const BillsTab({
+    super.key,
+    this.sharedBills,
+    this.sharedBillsLoading,
+    this.sharedTables,
+    this.onRefresh,
+  });
 
   @override
   State<BillsTab> createState() => _BillsTabState();
@@ -44,7 +55,41 @@ class _BillsTabState extends State<BillsTab> {
   @override
   void initState() {
     super.initState();
+    _syncFromShared();
     _loadData();
+  }
+
+  void _syncFromShared() {
+    if (widget.sharedBills != null) {
+      _allBills = widget.sharedBills!;
+      _loading = widget.sharedBillsLoading ?? false;
+    }
+    if (widget.sharedTables != null) {
+      _tables = widget.sharedTables!;
+    }
+  }
+
+  @override
+  void didUpdateWidget(BillsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.sharedBills != null &&
+        (!identical(oldWidget.sharedBills, widget.sharedBills) ||
+            oldWidget.sharedBillsLoading != widget.sharedBillsLoading)) {
+      _allBills = widget.sharedBills!;
+      _loading = widget.sharedBillsLoading ?? false;
+    }
+    if (widget.sharedTables != null && !identical(oldWidget.sharedTables, widget.sharedTables)) {
+      _tables = widget.sharedTables!;
+    }
+    if (oldWidget.sharedBills == null && widget.sharedBills != null) {
+      _safetyTimer?.cancel();
+      _billsSub?.cancel();
+      _billsSub = null;
+    }
+    if (oldWidget.sharedTables == null && widget.sharedTables != null) {
+      _tablesSub?.cancel();
+      _tablesSub = null;
+    }
   }
 
   @override
@@ -59,40 +104,33 @@ class _BillsTabState extends State<BillsTab> {
     _safetyTimer?.cancel();
     _billsSub?.cancel();
     _tablesSub?.cancel();
-    _safetyTimer = Timer(const Duration(seconds: 3), () async {
-      if (!mounted) return;
-      if (_allBills.isEmpty) {
-        final fallback = await _fb.getStoreBills();
-        if (mounted && _allBills.isEmpty && fallback.isNotEmpty) {
+    if (widget.sharedBills == null) {
+      _safetyTimer = Timer(const Duration(seconds: 8), () {
+        if (mounted && _loading) setState(() => _loading = false);
+      });
+
+      _billsSub = _fb.myBillsStream().listen((b) {
+        _safetyTimer?.cancel();
+        if (mounted) {
           setState(() {
-            _allBills = _fb.scopeVisibleBills(fallback);
+            _allBills = b;
             _loading = false;
           });
-          return;
         }
-      }
-      if (mounted && _loading) setState(() => _loading = false);
-    });
+      }, onError: (_) {
+        if (mounted) setState(() => _loading = false);
+      });
+    }
 
-    _billsSub = _fb.myBillsStream().listen((b) {
-      _safetyTimer?.cancel();
-      if (mounted) {
-        setState(() {
-          _allBills = b;
-          _loading = false;
-        });
-      }
-    }, onError: (_) {
-      if (mounted) setState(() => _loading = false);
-    });
-
-    _tablesSub = _fb.tablesStream().listen((t) {
-      if (mounted) {
-        setState(() {
-          _tables = t;
-        });
-      }
-    }, onError: (Object e) => debugPrint('Lỗi tải danh sách bàn: $e'));
+    if (widget.sharedTables == null) {
+      _tablesSub = _fb.tablesStream().listen((t) {
+        if (mounted) {
+          setState(() {
+            _tables = t;
+          });
+        }
+      }, onError: (Object e) => debugPrint('Lỗi tải danh sách bàn: $e'));
+    }
   }
 
   bool _isTakeaway(BillModel b) {
@@ -268,7 +306,11 @@ class _BillsTabState extends State<BillsTab> {
     return RefreshIndicator(
       color: context.tc.primary,
       onRefresh: () async {
-        setState(() {});
+        if (widget.onRefresh != null) {
+          await widget.onRefresh!();
+        } else {
+          setState(() {});
+        }
       },
       child: Column(
         children: [

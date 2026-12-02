@@ -14,6 +14,17 @@ class InventoryReportScreen extends StatefulWidget {
 
 class _InventoryReportScreenState extends State<InventoryReportScreen> {
   final InventoryService _inventoryService = InventoryService();
+  late final Stream<List<CatalogItemModel>> _catalogStream;
+  late final Stream<List<StockBalanceModel>> _balancesStream;
+  late final Stream<List<StockEventModel>> _eventsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _catalogStream = _inventoryService.catalogItemsStream();
+    _balancesStream = _inventoryService.stockBalancesStream();
+    _eventsStream = _inventoryService.stockEventsStream(limit: 50);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +36,7 @@ class _InventoryReportScreenState extends State<InventoryReportScreen> {
         iconTheme: const IconThemeData(color: Colors.white),
       ),
       body: StreamBuilder<List<CatalogItemModel>>(
-        stream: _inventoryService.catalogItemsStream(),
+        stream: _catalogStream,
         builder: (context, catalogSnapshot) {
           if (catalogSnapshot.hasError) {
             return Center(
@@ -40,7 +51,7 @@ class _InventoryReportScreenState extends State<InventoryReportScreen> {
           final catalogMap = {for (var item in catalogItems) item.itemId: item};
 
           return StreamBuilder<List<StockBalanceModel>>(
-            stream: _inventoryService.stockBalancesStream(),
+            stream: _balancesStream,
             builder: (context, balanceSnapshot) {
               if (balanceSnapshot.hasError) {
                 return Center(
@@ -54,7 +65,7 @@ class _InventoryReportScreenState extends State<InventoryReportScreen> {
               final balances = balanceSnapshot.data ?? [];
 
               return StreamBuilder<List<StockEventModel>>(
-                stream: _inventoryService.stockEventsStream(limit: 50),
+                stream: _eventsStream,
                 builder: (context, eventsSnapshot) {
                   if (eventsSnapshot.hasError) {
                     return Center(

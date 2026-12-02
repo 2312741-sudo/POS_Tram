@@ -1,4 +1,5 @@
 // lib/features/manager/manager_hub_screen.dart
+import 'dart:async';
 import '../../core/permissions/app_permissions.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -38,23 +39,104 @@ class _ManagerHubScreenState extends State<ManagerHubScreen> {
   final _auth = AuthService();
   final _fb = FirebaseService();
   late int _currentIndex;
+  late Set<int> _visitedTabs;
+  String _activeStoreCode = '';
   // Danh sách chi nhánh nạp từ Firebase; khởi tạo bằng chi nhánh đang đăng nhập
   List<StoreInfoModel> _stores = [];
+
+  // Một luồng hóa đơn & bàn dùng chung cho cả 4 tab (tránh mỗi tab tự mở listener riêng)
+  List<BillModel> _sharedBills = const [];
+  bool _sharedBillsLoading = true;
+  List<TableModel> _sharedTables = const [];
+  StreamSubscription<List<BillModel>>? _sharedBillsSub;
+  StreamSubscription<List<TableModel>>? _sharedTablesSub;
+  Timer? _sharedSafetyTimer;
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.initialTab;
+    _visitedTabs = {_currentIndex};
+    _activeStoreCode = _auth.currentStoreCode;
     final current = _auth.currentStoreInfo;
     if (current != null) _stores = [current];
+    _auth.addListener(_onAuthChanged);
     _loadStores();
+    _startSharedStreams();
+  }
+
+  @override
+  void dispose() {
+    _auth.removeListener(_onAuthChanged);
+    _sharedSafetyTimer?.cancel();
+    _sharedBillsSub?.cancel();
+    _sharedTablesSub?.cancel();
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    final code = _auth.currentStoreCode;
+    if (code != _activeStoreCode) {
+      _activeStoreCode = code;
+      if (mounted) {
+        setState(() {
+          _visitedTabs = {_currentIndex};
+          _sharedBills = const [];
+          _sharedBillsLoading = true;
+          _sharedTables = const [];
+        });
+      }
+      _startSharedStreams();
+    }
+  }
+
+  void _startSharedStreams() {
+    _sharedSafetyTimer?.cancel();
+    _sharedBillsSub?.cancel();
+    _sharedTablesSub?.cancel();
+    if (_sharedBills.isEmpty && mounted) {
+      setState(() => _sharedBillsLoading = true);
+    }
+    _sharedSafetyTimer = Timer(const Duration(seconds: 8), () {
+      if (mounted && _sharedBillsLoading) {
+        setState(() => _sharedBillsLoading = false);
+      }
+    });
+    _sharedBillsSub = _fb.myBillsStream().listen((b) {
+      _sharedSafetyTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _sharedBills = b;
+          _sharedBillsLoading = false;
+        });
+      }
+    }, onError: (_) {
+      if (mounted) setState(() => _sharedBillsLoading = false);
+    });
+    _sharedTablesSub = _fb.tablesStream().listen((t) {
+      if (mounted) setState(() => _sharedTables = t);
+    }, onError: (Object e) => debugPrint('Lỗi tải danh sách bàn: $e'));
+  }
+
+  Future<void> _refreshSharedData() async {
+    _startSharedStreams();
+  }
+
+  void _selectTab(int index) {
+    setState(() {
+      _currentIndex = index;
+      _visitedTabs.add(index);
+    });
   }
 
   @override
   void didUpdateWidget(ManagerHubScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab || oldWidget.tabRequest != widget.tabRequest) {
-      setState(() => _currentIndex = widget.initialTab);
+      setState(() {
+        _currentIndex = widget.initialTab;
+        _visitedTabs.add(_currentIndex);
+      });
     }
   }
 
@@ -170,6 +252,7 @@ class _ManagerHubScreenState extends State<ManagerHubScreen> {
         final canAudit = _auth.isRootOwner || _auth.can(AppPermissions.viewAuditLogs);
         final tabCount = canAudit ? 5 : 4;
         final tabIndex = _currentIndex >= tabCount ? 0 : _currentIndex;
+        _visitedTabs.add(tabIndex);
         final roleName = _auth.isOwner ? 'CHỦ QUÁN' : 'QUẢN LÝ';
 
         return Scaffold(
@@ -280,7 +363,7 @@ class _ManagerHubScreenState extends State<ManagerHubScreen> {
                 icon: Icon(LucideIcons.refreshCw, color: context.tc.textPrimary, size: 20),
                 tooltip: 'Làm mới',
                 visualDensity: VisualDensity.compact,
-                onPressed: () => setState(() {}),
+                onPressed: _startSharedStreams,
               ),
               PopupMenuButton<String>(
                 icon: Icon(LucideIcons.ellipsisVertical, color: context.tc.textPrimary, size: 20),
@@ -459,18 +542,50 @@ class _ManagerHubScreenState extends State<ManagerHubScreen> {
             key: ValueKey('hub_body_${_auth.currentStoreCode}'),
             index: tabIndex,
             children: [
-              OverviewTab(
-                key: ValueKey('overview_${_auth.currentStoreCode}'),
-                onGoToPOS: () => context.go('/tables'),
-                onGoToRevenue: () => setState(() => _currentIndex = 1),
-                onGoToAnalytics: () => setState(() => _currentIndex = 2),
-                onGoToBills: () => setState(() => _currentIndex = 3),
-                onGoToAudit: () => setState(() => _currentIndex = 4),
-              ),
-              RevenueTab(key: ValueKey('revenue_${_auth.currentStoreCode}')),
-              AnalyticsTab(key: ValueKey('analytics_${_auth.currentStoreCode}')),
-              BillsTab(key: ValueKey('bills_${_auth.currentStoreCode}')),
-              if (canAudit) AuditTab(key: ValueKey('audit_${_auth.currentStoreCode}')),
+              _visitedTabs.contains(0)
+                  ? OverviewTab(
+                      key: ValueKey('overview_${_auth.currentStoreCode}'),
+                      onGoToPOS: () => context.go('/tables'),
+                      onGoToRevenue: () => _selectTab(1),
+                      onGoToAnalytics: () => _selectTab(2),
+                      onGoToBills: () => _selectTab(3),
+                      onGoToAudit: () => _selectTab(4),
+                      sharedBills: _sharedBills,
+                      sharedBillsLoading: _sharedBillsLoading,
+                      sharedTables: _sharedTables,
+                      onRefresh: _refreshSharedData,
+                    )
+                  : const SizedBox.shrink(),
+              _visitedTabs.contains(1)
+                  ? RevenueTab(
+                      key: ValueKey('revenue_${_auth.currentStoreCode}'),
+                      sharedBills: _sharedBills,
+                      sharedBillsLoading: _sharedBillsLoading,
+                      sharedTables: _sharedTables,
+                      onRefresh: _refreshSharedData,
+                    )
+                  : const SizedBox.shrink(),
+              _visitedTabs.contains(2)
+                  ? AnalyticsTab(
+                      key: ValueKey('analytics_${_auth.currentStoreCode}'),
+                      sharedBills: _sharedBills,
+                      sharedBillsLoading: _sharedBillsLoading,
+                      onRefresh: _refreshSharedData,
+                    )
+                  : const SizedBox.shrink(),
+              _visitedTabs.contains(3)
+                  ? BillsTab(
+                      key: ValueKey('bills_${_auth.currentStoreCode}'),
+                      sharedBills: _sharedBills,
+                      sharedBillsLoading: _sharedBillsLoading,
+                      sharedTables: _sharedTables,
+                      onRefresh: _refreshSharedData,
+                    )
+                  : const SizedBox.shrink(),
+              if (canAudit)
+                _visitedTabs.contains(4)
+                    ? AuditTab(key: ValueKey('audit_${_auth.currentStoreCode}'))
+                    : const SizedBox.shrink(),
             ],
           ),
           bottomNavigationBar: Container(
@@ -483,7 +598,7 @@ class _ManagerHubScreenState extends State<ManagerHubScreen> {
             ),
             child: BottomNavigationBar(
               currentIndex: tabIndex,
-              onTap: (index) => setState(() => _currentIndex = index),
+              onTap: _selectTab,
               type: BottomNavigationBarType.fixed,
               backgroundColor: context.tc.card,
               selectedItemColor: context.tc.primary,

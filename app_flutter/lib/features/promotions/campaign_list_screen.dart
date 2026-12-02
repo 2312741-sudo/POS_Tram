@@ -25,6 +25,17 @@ class _CampaignListScreenState extends State<CampaignListScreen> {
   String _searchQuery = '';
   String _statusFilter = 'Tất cả'; // Tất cả, Đang chạy, Sắp tới, Đã kết thúc, Tạm dừng
   CampaignType? _typeFilter;
+  late final Stream<List<CampaignModel>> _campaignsStream;
+  final Map<String, Stream<CampaignCountersModel?>> _counterStreams = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _campaignsStream = _campaignService.campaignsStream();
+  }
+
+  Stream<CampaignCountersModel?> _countersStreamFor(String campaignId) =>
+      _counterStreams.putIfAbsent(campaignId, () => _campaignService.campaignCountersStream(campaignId));
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +51,7 @@ class _CampaignListScreenState extends State<CampaignListScreen> {
         ),
       ),
       body: StreamBuilder<List<CampaignModel>>(
-        stream: _campaignService.campaignsStream(),
+        stream: _campaignsStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
@@ -281,7 +292,7 @@ class _CampaignListScreenState extends State<CampaignListScreen> {
               children: [
                 Expanded(
                   child: StreamBuilder<CampaignCountersModel?>(
-                    stream: _campaignService.campaignCountersStream(campaign.campaignId),
+                    stream: _countersStreamFor(campaign.campaignId),
                     builder: (context, snapshot) {
                       // Chưa có bộ đếm (chương trình chưa dùng lần nào) vẫn hiện 0 để thẻ không bị trống
                       final counters = snapshot.data;

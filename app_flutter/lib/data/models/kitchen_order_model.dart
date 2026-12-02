@@ -123,53 +123,71 @@ class KitchenOrderModel {
     );
   }
 
-  List<OrderItemModel> get items {
+  // Giải mã itemsJson tối đa 1 lần cho mỗi bản ghi (itemsJson là final bất biến)
+  List<dynamic>? _decodedRaw;
+  List<OrderItemModel>? _cachedItems;
+  List<String?>? _cachedItemGroups;
+  List<int>? _cachedCancelledQtys;
+  Set<String>? _cachedGroupsPresent;
+  bool? _cachedHasCancellation;
+  bool? _cachedIsFullyCancelled;
+
+  List<dynamic> _ensureDecodedRaw() {
+    if (_decodedRaw != null) return _decodedRaw!;
     try {
-      final List list = jsonDecode(itemsJson);
-      return list.map((e) => OrderItemModel.fromMap(e)).toList();
+      final decoded = jsonDecode(itemsJson);
+      _decodedRaw = decoded is List ? decoded : const <dynamic>[];
     } catch (_) {
-      return [];
+      _decodedRaw = const <dynamic>[];
     }
+    return _decodedRaw!;
+  }
+
+  List<OrderItemModel> get items {
+    _cachedItems ??= _ensureDecodedRaw().map((e) => OrderItemModel.fromMap(e)).toList(growable: false);
+    return List<OrderItemModel>.of(_cachedItems!);
   }
 
   /// Nhóm bếp ('drink'/'food') của từng món theo thứ tự [items], đọc từ key `kitchenGroup` trong
   /// itemsJson (ghi lúc gửi bếp). Dữ liệu cũ không có key → null.
   List<String?> get itemGroups {
-    try {
-      final List list = jsonDecode(itemsJson);
-      return list.map<String?>((e) => e is Map ? e['kitchenGroup']?.toString() : null).toList();
-    } catch (_) {
-      return [];
-    }
+    _cachedItemGroups ??= _ensureDecodedRaw()
+        .map<String?>((e) => e is Map ? e['kitchenGroup']?.toString() : null)
+        .toList(growable: false);
+    return List<String?>.of(_cachedItemGroups!);
   }
 
   /// Số phần đã bị HUỶ của từng món theo thứ tự [items] (key `cancelledQty` trong itemsJson,
   /// ghi khi nhân viên xóa/giảm món đã gửi bếp). Dữ liệu cũ không có key → 0.
   List<int> get cancelledQtys {
-    try {
-      final List list = jsonDecode(itemsJson);
-      return list.map<int>((e) => e is Map ? ((e['cancelledQty'] as num?)?.toInt() ?? 0) : 0).toList();
-    } catch (_) {
-      return [];
-    }
+    _cachedCancelledQtys ??= _ensureDecodedRaw()
+        .map<int>((e) => e is Map ? ((e['cancelledQty'] as num?)?.toInt() ?? 0) : 0)
+        .toList(growable: false);
+    return List<int>.of(_cachedCancelledQtys!);
   }
 
   /// Phiếu có món bị huỷ (một phần hoặc toàn bộ)
-  bool get hasCancellation => cancelledQtys.any((q) => q > 0);
+  bool get hasCancellation => _cachedHasCancellation ??= (_cachedCancelledQtys ?? cancelledQtys).any((q) => q > 0);
 
   /// Toàn bộ món của phiếu đã bị huỷ → bếp chỉ cần bấm "Đã biết" để tắt phiếu
   bool get isFullyCancelled {
-    final its = items;
-    final cq = cancelledQtys;
-    if (its.isEmpty || cq.length != its.length) return false;
-    for (var i = 0; i < its.length; i++) {
-      if (cq[i] < its[i].quantity) return false;
+    if (_cachedIsFullyCancelled != null) return _cachedIsFullyCancelled!;
+    final its = _cachedItems ?? items;
+    final cq = _cachedCancelledQtys ?? cancelledQtys;
+    if (its.isEmpty || cq.length != its.length) {
+      return _cachedIsFullyCancelled = false;
     }
-    return true;
+    for (var i = 0; i < its.length; i++) {
+      if (cq[i] < its[i].quantity) return _cachedIsFullyCancelled = false;
+    }
+    return _cachedIsFullyCancelled = true;
   }
 
   /// Các nhóm có trong phiếu; >= 2 nhóm thì bếp có thể xong từng phần.
-  Set<String> get groupsPresent => itemGroups.whereType<String>().toSet();
+  Set<String> get groupsPresent {
+    _cachedGroupsPresent ??= (_cachedItemGroups ?? itemGroups).whereType<String>().toSet();
+    return Set<String>.of(_cachedGroupsPresent!);
+  }
 
   DateTime get dateTime => DateTime.fromMillisecondsSinceEpoch(timestamp);
   Duration get waitingTime => DateTime.now().difference(dateTime);

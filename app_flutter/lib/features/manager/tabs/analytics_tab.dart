@@ -12,7 +12,16 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/reports/topping_split.dart';
 
 class AnalyticsTab extends StatefulWidget {
-  const AnalyticsTab({super.key});
+  final List<BillModel>? sharedBills;
+  final bool? sharedBillsLoading;
+  final Future<void> Function()? onRefresh;
+
+  const AnalyticsTab({
+    super.key,
+    this.sharedBills,
+    this.sharedBillsLoading,
+    this.onRefresh,
+  });
 
   @override
   State<AnalyticsTab> createState() => _AnalyticsTabState();
@@ -30,7 +39,31 @@ class _AnalyticsTabState extends State<AnalyticsTab> {
   @override
   void initState() {
     super.initState();
+    _syncFromShared();
     _loadBills();
+  }
+
+  void _syncFromShared() {
+    if (widget.sharedBills != null) {
+      _bills = widget.sharedBills!.where((e) => e.status == 'PAID').toList();
+      _loading = widget.sharedBillsLoading ?? false;
+    }
+  }
+
+  @override
+  void didUpdateWidget(AnalyticsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.sharedBills != null &&
+        (!identical(oldWidget.sharedBills, widget.sharedBills) ||
+            oldWidget.sharedBillsLoading != widget.sharedBillsLoading)) {
+      _bills = widget.sharedBills!.where((e) => e.status == 'PAID').toList();
+      _loading = widget.sharedBillsLoading ?? false;
+    }
+    if (oldWidget.sharedBills == null && widget.sharedBills != null) {
+      _safetyTimer?.cancel();
+      _billsSub?.cancel();
+      _billsSub = null;
+    }
   }
 
   @override
@@ -43,18 +76,9 @@ class _AnalyticsTabState extends State<AnalyticsTab> {
   void _loadBills() {
     _safetyTimer?.cancel();
     _billsSub?.cancel();
-    _safetyTimer = Timer(const Duration(seconds: 3), () async {
-      if (!mounted) return;
-      if (_bills.isEmpty) {
-        final fallback = await _fb.getStoreBills();
-        if (mounted && _bills.isEmpty && fallback.isNotEmpty) {
-          setState(() {
-            _bills = _fb.scopeVisibleBills(fallback).where((e) => e.status == 'PAID').toList();
-            _loading = false;
-          });
-          return;
-        }
-      }
+    if (widget.sharedBills != null) return;
+
+    _safetyTimer = Timer(const Duration(seconds: 8), () {
       if (mounted && _loading) setState(() => _loading = false);
     });
 
@@ -193,7 +217,11 @@ class _AnalyticsTabState extends State<AnalyticsTab> {
     return RefreshIndicator(
       color: context.tc.primary,
       onRefresh: () async {
-        setState(() {});
+        if (widget.onRefresh != null) {
+          await widget.onRefresh!();
+        } else {
+          setState(() {});
+        }
       },
       child: ListView(
         padding: const EdgeInsets.all(16),

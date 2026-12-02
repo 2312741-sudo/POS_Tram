@@ -32,6 +32,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
   bool _loading = true;
   Object? _error;
   Timer? _timer;
+  final ValueNotifier<int> _clockTick = ValueNotifier<int>(0);
   StreamSubscription<List<KitchenOrderModel>>? _sub;
   // Đơn vừa vuốt "Xong" – ẩn ngay để Dismissible không còn trong cây widget
   final Set<String> _pendingDone = {};
@@ -62,15 +63,16 @@ class _KitchenScreenState extends State<KitchenScreen> {
   void initState() {
     super.initState();
     _setupStream();
-    // Update timer every second for waiting time display
+    // Chỉ cập nhật notifier đồng hồ chờ mỗi giây (tránh rebuild toàn màn hình và decode lặp lại)
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
+      if (mounted) _clockTick.value++;
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _clockTick.dispose();
     _sub?.cancel();
     super.dispose();
   }
@@ -481,6 +483,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
         Widget card(int i) => _KitchenOrderCard(
               key: ValueKey(orders[i].firebaseKey ?? '${orders[i].tableName}_${orders[i].timestamp}'),
               order: orders[i],
+              clockTick: _clockTick,
               onDone: () => _markDone(orders[i]),
               onGroupDone: (g) => _markGroupDone(orders[i], g),
               onItemDone: (idx) => _markItemDone(orders[i], idx),
@@ -522,6 +525,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
 
 class _KitchenOrderCard extends StatelessWidget {
   final KitchenOrderModel order;
+  final ValueNotifier<int> clockTick;
   final VoidCallback onDone;
   final void Function(String group) onGroupDone;
   final void Function(int itemIndex) onItemDone;
@@ -529,6 +533,7 @@ class _KitchenOrderCard extends StatelessWidget {
   const _KitchenOrderCard({
     super.key,
     required this.order,
+    required this.clockTick,
     required this.onDone,
     required this.onGroupDone,
     required this.onItemDone,
@@ -542,8 +547,6 @@ class _KitchenOrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final waiting = order.waitingTime;
-    final timerColor = _timerColor(waiting);
     final items = order.items;
     final groups = order.itemGroups;
     // Có cả nước lẫn bánh → cho xong từng phần
@@ -557,87 +560,11 @@ class _KitchenOrderCard extends StatelessWidget {
         ? tName
         : 'Bàn $tName';
 
-    return Dismissible(
-      key: Key(order.firebaseKey ?? order.tableName + order.timestamp.toString()),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 24),
-        decoration: BoxDecoration(
-          color: AppColors.success.withValues(alpha: 0.2),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(LucideIcons.circleCheck, color: AppColors.success, size: 32),
-            const SizedBox(height: 4),
-            Text('Xong!', style: GoogleFonts.beVietnamPro(
-              color: AppColors.success, fontWeight: FontWeight.w700,
-            )),
-          ],
-        ),
-      ),
-      onDismissed: (_) => onDone(),
-      child: Container(
-        decoration: BoxDecoration(
-          color: AppColors.kitchenCard,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: order.hasCancellation || waiting.inMinutes >= 10
-              ? AppColors.danger.withValues(alpha: 0.5)
-              : AppColors.kitchenCardBorder,
-            width: order.hasCancellation || waiting.inMinutes >= 10 ? 2 : 1,
-          ),
-          boxShadow: waiting.inMinutes >= 10
-            ? [BoxShadow(color: AppColors.danger.withValues(alpha: 0.2), blurRadius: 16)]
-            : null,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Header
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [AppColors.kitchenAccent, AppColors.primary],
-                        begin: Alignment.topLeft, end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(tableDisplayName, style: GoogleFonts.beVietnamPro(
-                      color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16,
-                    )),
-                  ),
-                  const Spacer(),
-                  // Timer
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: timerColor.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: timerColor.withValues(alpha: 0.3)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.timer, color: timerColor, size: 14),
-                        const SizedBox(width: 4),
-                        Text(FormatUtils.waitTime(waiting), style: GoogleFonts.beVietnamPro(
-                          color: timerColor, fontWeight: FontWeight.w700, fontSize: 13,
-                        )),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (order.hasCancellation) ...[
+    final staticBody = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        if (order.hasCancellation) ...[
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -897,8 +824,99 @@ class _KitchenOrderCard extends StatelessWidget {
                 ),
               ),
             ],
-          ),
+          );
+
+    return Dismissible(
+      key: Key(order.firebaseKey ?? order.tableName + order.timestamp.toString()),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 24),
+        decoration: BoxDecoration(
+          color: AppColors.success.withValues(alpha: 0.2),
+          borderRadius: BorderRadius.circular(16),
         ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(LucideIcons.circleCheck, color: AppColors.success, size: 32),
+            const SizedBox(height: 4),
+            Text('Xong!', style: GoogleFonts.beVietnamPro(
+              color: AppColors.success, fontWeight: FontWeight.w700,
+            )),
+          ],
+        ),
+      ),
+      onDismissed: (_) => onDone(),
+      child: ValueListenableBuilder<int>(
+        valueListenable: clockTick,
+        child: staticBody,
+        builder: (context, _, body) {
+          final waiting = order.waitingTime;
+          final timerColor = _timerColor(waiting);
+          return Container(
+            decoration: BoxDecoration(
+              color: AppColors.kitchenCard,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: order.hasCancellation || waiting.inMinutes >= 10
+                    ? AppColors.danger.withValues(alpha: 0.5)
+                    : AppColors.kitchenCardBorder,
+                width: order.hasCancellation || waiting.inMinutes >= 10 ? 2 : 1,
+              ),
+              boxShadow: waiting.inMinutes >= 10
+                  ? [BoxShadow(color: AppColors.danger.withValues(alpha: 0.2), blurRadius: 16)]
+                  : null,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Header
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [AppColors.kitchenAccent, AppColors.primary],
+                            begin: Alignment.topLeft, end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(tableDisplayName, style: GoogleFonts.beVietnamPro(
+                          color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16,
+                        )),
+                      ),
+                      const Spacer(),
+                      // Timer
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: timerColor.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: timerColor.withValues(alpha: 0.3)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(LucideIcons.timer, color: timerColor, size: 14),
+                            const SizedBox(width: 4),
+                            Text(FormatUtils.waitTime(waiting), style: GoogleFonts.beVietnamPro(
+                              color: timerColor, fontWeight: FontWeight.w700, fontSize: 13,
+                            )),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (body != null) body,
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

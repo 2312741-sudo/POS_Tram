@@ -13,6 +13,7 @@ import '../../core/domain/menu_copy.dart';
 import '../../core/permissions/app_permissions.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/base64_image_cache.dart';
 import '../../core/utils/format_utils.dart';
 import '../../data/models/app_models.dart';
 import '../../data/services/firebase_service.dart';
@@ -183,7 +184,19 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
                     child: base64Image != null
                       ? ClipRRect(
                           borderRadius: BorderRadius.circular(11),
-                          child: Image.memory(base64Decode(base64Image!.contains(',') ? base64Image!.split(',').last : base64Image!), fit: BoxFit.cover))
+                          child: _buildCachedBase64Image(
+                            'edit_${existing?.id ?? 0}_${existing?.code ?? ''}',
+                            base64Image!,
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(LucideIcons.imagePlus, color: context.tc.textSecondary, size: 32),
+                                const SizedBox(height: 4),
+                                Text('Chọn ảnh', style: TextStyle(color: context.tc.textSecondary, fontSize: 11)),
+                              ],
+                            ),
+                          ),
+                        )
                       : (existing?.assetPath != null
                           ? ClipRRect(
                               borderRadius: BorderRadius.circular(11),
@@ -665,6 +678,17 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
   }
 }
 
+Widget _buildCachedBase64Image(String itemKey, String rawBase64, Widget fallback) {
+  final bytes = Base64ImageCache.decode(itemKey, rawBase64);
+  if (bytes == null) return fallback;
+  return Image.memory(
+    bytes,
+    fit: BoxFit.cover,
+    gaplessPlayback: true,
+    errorBuilder: (_, __, ___) => fallback,
+  );
+}
+
 class _ProductItem extends StatelessWidget {
   final ProductModel product;
   final VoidCallback onEdit;
@@ -692,11 +716,14 @@ class _ProductItem extends StatelessWidget {
               child: SizedBox(
                 width: 60, height: 60,
                 child: (product.imageBase64 != null && product.imageBase64!.isNotEmpty)
-                  ? Image.memory(base64Decode(product.imageBase64!.contains(',') ? product.imageBase64!.split(',').last : product.imageBase64!), fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
+                  ? _buildCachedBase64Image(
+                      '${product.id}_${product.code}_${product.name}',
+                      product.imageBase64!,
+                      Container(
                         color: context.tc.cardElevated,
                         child: Icon(LucideIcons.utensilsCrossed, color: context.tc.textHint),
-                      ))
+                      ),
+                    )
                   : (product.assetPath != null
                       ? Image.asset(
                           product.assetPath!,

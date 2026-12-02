@@ -23,6 +23,13 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
   String _selectedAction = 'ALL';
   bool _onlySuspicious = false;
   DateTimeRange? _selectedDateRange;
+  late final Stream<List<AuditLogModel>> _logsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _logsStream = _fb.auditLogsStream();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +38,7 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
         title: const Text('Lịch Sử Thao Tác & Chống Gian Lận'),
       ),
       body: StreamBuilder<List<AuditLogModel>>(
-        stream: _fb.auditLogsStream(),
+        stream: _logsStream,
         initialData: const [],
         builder: (context, snapshot) {
           final allLogs = snapshot.data ?? [];
