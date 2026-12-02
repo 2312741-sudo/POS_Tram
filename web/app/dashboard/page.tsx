@@ -30,6 +30,9 @@ interface StatCard {
 import { businessDayStartFor } from "@/lib/business-day";
 import { nowMs } from "@/lib/kitchen";
 import { useDashboardData } from "@/lib/data-context";
+import { addDaysYmd } from "@/lib/bill-range";
+import { useRangeBills } from "@/lib/use-bills-range";
+import { businessToday } from "@/lib/staff-sales-report";
 import { buildToppingLookup, splitLineParts } from "@/lib/topping-split";
 import { tablePayableTotal } from "@/lib/order-math";
 import { isRevenueBill } from "@/lib/reports";
@@ -64,20 +67,35 @@ const CustomTooltip = ({ active, payload, label }: ChartTooltipProps) => {
 };
 
 export default function DashboardPage() {
-  const { historyData, tables: tablesData, onlineOrders, loading: ctxLoading, currentStoreCode, products } = useDashboardData();
+  const { stores, historyData, historyLoaded, tables: tablesData, onlineOrders, loading: ctxLoading, currentStoreCode, products } = useDashboardData();
   const toppingLookup = useMemo(() => buildToppingLookup(products), [products]);
   const loading = ctxLoading && tablesData.length === 0;
 
   // Ngày kinh doanh: "hôm nay" bắt đầu từ giờ bắt đầu ngày của cửa hàng (Cài đặt cửa hàng)
-  const cutoffMs = businessDayStartFor(currentStoreCode) * 60_000;
+  const cutoffMinutes = businessDayStartFor(currentStoreCode);
+  const cutoffMs = cutoffMinutes * 60_000;
+  const todayYmd = businessToday(nowMs(), cutoffMinutes);
+  const sevenDayFromYmd = addDaysYmd(todayYmd, -6);
+
+  // Tải 1 lần 7 ngày gần nhất cho biểu đồ doanh thu 7 ngày + top 5 món (không đọc toàn bộ hóa đơn lịch sử)
+  const { bills: sevenDayBills } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: sevenDayFromYmd,
+    toYmd: todayYmd,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
+
   const today = new Date(nowMs() - cutoffMs);
   const todayStart = startOfDay(today).getTime();
   const todayEnd = endOfDay(today).getTime();
 
   // Chỉ hóa đơn ĐÃ THANH TOÁN: đơn hủy (kể cả hủy khi chưa thanh toán) không tính số hóa đơn / doanh thu / món bán
-  const paidHistory = historyData.filter(isRevenueBill);
+  const paidTodayHistory = historyData.filter(isRevenueBill);
+  const paidSevenDayHistory = useMemo(() => sevenDayBills.filter(isRevenueBill), [sevenDayBills]);
 
-  const todayHistory = paidHistory.filter((h) => {
+  const todayHistory = paidTodayHistory.filter((h) => {
     const ts = (typeof h.timestamp === "number" ? h.timestamp : new Date(h.timestamp || 0).getTime()) - cutoffMs;
     return ts >= todayStart && ts <= todayEnd;
   });
@@ -97,7 +115,7 @@ export default function DashboardPage() {
     const date = subDays(today, 6 - i);
     const dayStart = startOfDay(date).getTime();
     const dayEnd = endOfDay(date).getTime();
-    const dayRevenue = paidHistory
+    const dayRevenue = paidSevenDayHistory
       .filter((h) => {
         const ts = (typeof h.timestamp === "number" ? h.timestamp : new Date(h.timestamp || 0).getTime()) - cutoffMs;
         return ts >= dayStart && ts <= dayEnd;
@@ -111,7 +129,7 @@ export default function DashboardPage() {
 
   // Top products
   const productCountMap: { [key: string]: { name: string; count: number; total: number } } = {};
-  paidHistory.forEach((order) => {
+  paidSevenDayHistory.forEach((order) => {
     if (order.items && Array.isArray(order.items)) {
       order.items.forEach((item) => {
         // Topping đếm riêng, không cộng vào món gốc

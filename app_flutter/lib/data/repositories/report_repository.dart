@@ -3,12 +3,14 @@ import '../../core/domain/customer_search.dart';
 import '../../core/domain/shift_scope.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'dart:async';
-import 'package:cloud_firestore/cloud_firestore.dart' hide Transaction;
+import 'package:cloud_firestore/cloud_firestore.dart' hide Transaction, Query;
 import 'package:firebase_database/firebase_database.dart';
-import '../../core/reports/report_calculator.dart';
+import '../../core/reports/bill_isolate_parser.dart';
+import '../../core/reports/bill_query_window.dart';
 import '../../core/reports/report_date_utils.dart';
 import '../models/app_models.dart';
 import 'seed_data.dart';
+import 'today_bills_store.dart';
 import '../services/customer_import_service.dart';
 
 class ReportRepository {
@@ -18,6 +20,7 @@ class ReportRepository {
   final DatabaseReference Function() _getStoreInfoRef;
   final DatabaseReference Function() _getAuditLogsRef;
   final DatabaseReference Function() _getCashShiftsRef;
+  final TodayBillsStore _todayBillsStore;
   final void Function(String storeCode)? _onSwitchStore;
 
   /// Danh tính tài khoản hiện tại để tách ca/két theo tài khoản (do AuthService đăng ký).
@@ -82,6 +85,7 @@ class ReportRepository {
     required DatabaseReference Function() getStoreInfoRef,
     required DatabaseReference Function() getAuditLogsRef,
     required DatabaseReference Function() getCashShiftsRef,
+    required TodayBillsStore todayBillsStore,
     void Function(String storeCode)? onSwitchStore,
   })  : _getRoot = getRoot,
         _getCurrentStoreCode = getCurrentStoreCode,
@@ -89,6 +93,7 @@ class ReportRepository {
         _getStoreInfoRef = getStoreInfoRef,
         _getAuditLogsRef = getAuditLogsRef,
         _getCashShiftsRef = getCashShiftsRef,
+        _todayBillsStore = todayBillsStore,
         _onSwitchStore = onSwitchStore;
 
   DatabaseReference get _root => _getRoot();
@@ -105,6 +110,9 @@ class ReportRepository {
 
   void clearSession() {
     clearShiftCache();
+    _legacyRawByStore.clear();
+    _rangeBillsCache.clear();
+    _storeBusinessDayCache.clear();
   }
 
   void clearShiftCache() {
@@ -214,6 +222,8 @@ class ReportRepository {
       'businessDayStartMinute': start,
     });
     BusinessDay.startMinutes = start;
+    _storeBusinessDayCache[_currentStoreCode] = start;
+    _rangeBillsCache.clear();
   }
 
   Future<void> updateStoreShiftDifferenceSetting(bool allow, {String? storeCode}) async {
@@ -392,7 +402,7 @@ class ReportRepository {
     _cachedCashShiftsStoreCode = _currentStoreCode;
     _underlyingCashShiftsSub?.cancel();
 
-    final rawStream = cashShiftsRef.onValue.map<List<CashShiftModel>>((event) {
+    final rawStream = cashShiftsRef.orderByChild('openedAt').limitToLast(100).onValue.map<List<CashShiftModel>>((event) {
       if (!event.snapshot.exists || event.snapshot.value == null) {
         _cachedCashShiftsList = <CashShiftModel>[];
         return <CashShiftModel>[];
@@ -734,7 +744,14 @@ class ReportRepository {
         }
       }
       if (target == null) {
-        final snap = await cashShiftsRef.limitToLast(300).get().timeout(const Duration(seconds: 5));
+        final billTime = bill.reportTimeMs > 0 ? bill.reportTimeMs : bill.createdAt;
+        final Query q = billTime > 0
+            ? cashShiftsRef
+                .orderByChild('openedAt')
+                .startAt((billTime - 48 * 3600 * 1000).toDouble())
+                .endAt((billTime + 2 * 3600 * 1000).toDouble())
+            : cashShiftsRef.orderByChild('openedAt').limitToLast(100);
+        final snap = await q.get().timeout(const Duration(seconds: 5));
         target = findBillShift(bill, snap.exists && snap.value != null ? _parseShifts(snap.value) : const <CashShiftModel>[]);
       }
     } catch (_) {
@@ -1020,7 +1037,12 @@ class ReportRepository {
   }
 
   // ==================== REPORT DATA QUERIES ====================
-  final Map<String, List<BillModel>> _cachedStoreBills = {};
+  static const int _rangeCacheTtlMs = 5 * 60 * 1000;
+  static const int _maxRangeCacheEntries = 20;
+
+  final Map<String, ({Object? bills, Object? history})> _legacyRawByStore = {};
+  final Map<String, ({int fetchedAtMs, List<BillModel> bills})> _rangeBillsCache = {};
+  final Map<String, int> _storeBusinessDayCache = {};
 
   String _resolveStoreCode(String? storeCode) {
     return (storeCode != null && storeCode.trim().isNotEmpty)
@@ -1043,133 +1065,231 @@ class ReportRepository {
     return _root.child('stores').child(code).child('products');
   }
 
-  Stream<List<BillModel>> storeBillsStream({String? storeCode}) {
+  DatabaseReference _getStoreCashShiftsRef(String? storeCode) {
     final code = _resolveStoreCode(storeCode);
-    final bRef = _getStoreBillsRef(code);
-    final hRef = _getStoreHistoryRef(code);
-
-    return Stream<List<BillModel>>.multi((controller) {
-      final cached = _cachedStoreBills[code];
-      if (cached != null) {
-        controller.add(cached);
-      }
-
-      Object? latestRawBills;
-      Object? latestRawHistory;
-      bool hasBillsSnapshot = false;
-
-      void emitMerged() {
-        if (controller.isClosed) return;
-        try {
-          final merged = ReportCalculator.mergeAndParseBills(latestRawBills, latestRawHistory);
-          if (code.isNotEmpty) {
-            _cachedStoreBills[code] = merged;
-          }
-          controller.add(merged);
-        } catch (_) {
-          controller.add(_cachedStoreBills[code] ?? const <BillModel>[]);
-        }
-      }
-
-      final billsSub = bRef.onValue.listen(
-        (event) {
-          hasBillsSnapshot = true;
-          latestRawBills = event.snapshot.value;
-          emitMerged();
-        },
-        onError: (_) {
-          if (!controller.isClosed) {
-            controller.add(_cachedStoreBills[code] ?? const <BillModel>[]);
-          }
-        },
-      );
-
-      final historySub = hRef.onValue.listen(
-        (event) {
-          latestRawHistory = event.snapshot.value;
-          if (hasBillsSnapshot || latestRawHistory != null) {
-            emitMerged();
-          }
-        },
-        onError: (_) {},
-      );
-
-      controller.onCancel = () {
-        billsSub.cancel();
-        historySub.cancel();
-      };
-    }, isBroadcast: true);
+    return _root.child('stores').child(code).child('cash_shifts');
   }
 
-  Future<List<BillModel>> getStoreBills({String? storeCode, DateTime? startDate, DateTime? endDate}) async {
+  Future<int> _resolveBusinessDayStartMinutes(String storeCode) async {
     final code = _resolveStoreCode(storeCode);
+    if (code == _currentStoreCode) return BusinessDay.startMinutes;
+    final info = _lastGoodInfo[code];
+    if (info != null) return info.businessDayStartMinute;
+    final cached = _storeBusinessDayCache[code];
+    if (cached != null) return cached;
     try {
-      Future<Object?> safeGet(DatabaseReference ref) async {
-        try {
-          final snap = await ref.get().timeout(const Duration(seconds: 5));
-          return snap.exists ? snap.value : null;
-        } catch (_) {
-          return null;
+      final snap = await _root
+          .child('stores')
+          .child(code)
+          .child('storeInfo')
+          .child('businessDayStartMinute')
+          .get()
+          .timeout(const Duration(seconds: 2));
+      final mins = BusinessDay.normalize(snap.value);
+      _storeBusinessDayCache[code] = mins;
+      return mins;
+    } catch (_) {
+      return BusinessDay.startMinutes;
+    }
+  }
+
+  Future<Object?> _safeQueryGet(Query q, {Duration timeout = const Duration(seconds: 8)}) async {
+    try {
+      final snap = await q.get().timeout(timeout);
+      return snap.exists ? snap.value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Đọc 1 lần/chi nhánh các bản ghi hóa đơn cũ không có trường số `timestamp` hợp lệ.
+  Future<({Object? bills, Object? history})> _getLegacyBillsRaw(String code) async {
+    final cached = _legacyRawByStore[code];
+    if (cached != null) return cached;
+    final bRef = _getStoreBillsRef(code);
+    final hRef = _getStoreHistoryRef(code);
+    final parts = await Future.wait<Object?>([
+      _safeQueryGet(bRef.orderByChild('timestamp').endAt(0), timeout: const Duration(seconds: 4)),
+      _safeQueryGet(bRef.orderByChild('timestamp').startAt(''), timeout: const Duration(seconds: 4)),
+      _safeQueryGet(hRef.orderByChild('timestamp').endAt(0), timeout: const Duration(seconds: 4)),
+      _safeQueryGet(hRef.orderByChild('timestamp').startAt(''), timeout: const Duration(seconds: 4)),
+    ]);
+    final mergedBills = BillQueryWindow.mergeRawNodeSnapshots([parts[0], parts[1]]);
+    final mergedHist = BillQueryWindow.mergeRawNodeSnapshots([parts[2], parts[3]]);
+    final res = (
+      bills: mergedBills.isEmpty ? null : mergedBills,
+      history: mergedHist.isEmpty ? null : mergedHist,
+    );
+    _legacyRawByStore[code] = res;
+    return res;
+  }
+
+  Future<List<BillModel>> _fetchBillsInMsWindow(
+    String code,
+    int fromMs,
+    int toMs, {
+    required int businessDayStartMinutes,
+  }) async {
+    final bRef = _getStoreBillsRef(code);
+    final hRef = _getStoreHistoryRef(code);
+    final fromD = fromMs.toDouble();
+    final toD = toMs.toDouble();
+
+    final queryResults = await Future.wait<Object?>([
+      _safeQueryGet(bRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
+      _safeQueryGet(bRef.orderByChild('createdAt').startAt(fromD).endAt(toD)),
+      _safeQueryGet(bRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
+      _safeQueryGet(hRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
+      _safeQueryGet(hRef.orderByChild('createdAt').startAt(fromD).endAt(toD)),
+      _safeQueryGet(hRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
+    ]);
+    final legacy = await _getLegacyBillsRaw(code);
+
+    final mergedRawBills = BillQueryWindow.mergeRawNodeSnapshots([
+      queryResults[0],
+      queryResults[1],
+      queryResults[2],
+      legacy.bills,
+    ]);
+    final mergedRawHistory = BillQueryWindow.mergeRawNodeSnapshots([
+      queryResults[3],
+      queryResults[4],
+      queryResults[5],
+      legacy.history,
+    ]);
+
+    return parseBillsOffMainThread(
+      mergedRawBills.isEmpty ? null : mergedRawBills,
+      mergedRawHistory.isEmpty ? null : mergedRawHistory,
+      businessDayStartMinutes,
+    );
+  }
+
+  /// Luồng hóa đơn dùng chung (chỉ lắng nghe từ đầu ngày kinh doanh hiện tại).
+  Stream<List<BillModel>> storeBillsStream({String? storeCode, int? minSinceMs}) {
+    final code = _resolveStoreCode(storeCode);
+    return _todayBillsStore.stream(storeCode: code, minSinceMs: minSinceMs);
+  }
+
+  Future<List<BillModel>> getStoreBills({
+    String? storeCode,
+    DateTime? startDate,
+    DateTime? endDate,
+    bool forceRefresh = false,
+  }) async {
+    final code = _resolveStoreCode(storeCode);
+    final offsetMin = await _resolveBusinessDayStartMinutes(code);
+
+    if (startDate != null && endDate != null) {
+      final window = BillQueryWindow.forBusinessDates(
+        startDate,
+        endDate,
+        businessDayStartMinutes: offsetMin,
+      );
+      final todayBiz = BillQueryWindow.currentBusinessDate(businessDayStartMinutes: offsetMin);
+      final endDayOnly = DateTime(endDate.year, endDate.month, endDate.day);
+      final isPastOnly = endDayOnly.isBefore(todayBiz);
+      final cacheKey =
+          '$code|${ReportDateUtils.formatYmd(startDate)}|${ReportDateUtils.formatYmd(endDate)}|$offsetMin';
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+
+      if (!forceRefresh && isPastOnly) {
+        final cached = _rangeBillsCache[cacheKey];
+        if (cached != null && (nowMs - cached.fetchedAtMs) < _rangeCacheTtlMs) {
+          return cached.bills;
         }
       }
 
-      final results = await Future.wait<Object?>([
-        safeGet(_getStoreBillsRef(code)),
-        safeGet(_getStoreHistoryRef(code)),
-      ]);
-      final rawBills = results[0];
-      final rawHistory = results[1];
-      List<BillModel> deduped;
-      if (rawBills == null && rawHistory == null && _cachedStoreBills.containsKey(code)) {
-        deduped = _cachedStoreBills[code]!;
-      } else {
-        deduped = ReportCalculator.mergeAndParseBills(rawBills, rawHistory);
-        if (code.isNotEmpty && deduped.isNotEmpty) {
-          _cachedStoreBills[code] = deduped;
+      try {
+        final deduped = await _fetchBillsInMsWindow(
+          code,
+          window.fromMs,
+          window.toMs,
+          businessDayStartMinutes: offsetMin,
+        );
+        final filtered = deduped.where((b) {
+          final dt = ReportDateUtils.toUtc7(BusinessDay.shiftMs(b.reportTimeMs, offsetMin));
+          return ReportDateUtils.isInRange(dt, startDate, endDate);
+        }).toList();
+
+        if (isPastOnly) {
+          _rangeBillsCache.remove(cacheKey);
+          _rangeBillsCache[cacheKey] = (fetchedAtMs: nowMs, bills: filtered);
+          while (_rangeBillsCache.length > _maxRangeCacheEntries) {
+            _rangeBillsCache.remove(_rangeBillsCache.keys.first);
+          }
         }
+        return filtered;
+      } catch (_) {
+        return _rangeBillsCache[cacheKey]?.bills ?? <BillModel>[];
       }
-      if (startDate != null && endDate != null) {
-        return deduped.where((b) {
-          final dt = ReportDateUtils.billDateTime(b);
-          return ReportDateUtils.isInRange(dt, startDate, endDate);
-        }).toList();
-      }
-      return deduped;
+    }
+
+    // Yêu cầu "Tất cả thời gian" tường minh (vd tab Hóa đơn → Tất cả)
+    try {
+      final results = await Future.wait<Object?>([
+        _safeQueryGet(_getStoreBillsRef(code), timeout: const Duration(seconds: 10)),
+        _safeQueryGet(_getStoreHistoryRef(code), timeout: const Duration(seconds: 10)),
+      ]);
+      return await parseBillsOffMainThread(results[0], results[1], offsetMin);
     } catch (_) {
-      final fallback = _cachedStoreBills[code] ?? <BillModel>[];
-      if (startDate != null && endDate != null) {
-        return fallback.where((b) {
-          final dt = ReportDateUtils.billDateTime(b);
-          return ReportDateUtils.isInRange(dt, startDate, endDate);
-        }).toList();
-      }
-      return fallback;
+      return <BillModel>[];
     }
   }
 
   Future<List<BillModel>> getBillsForShift(CashShiftModel shift, {String? storeCode}) async {
     try {
-      final billsRef = _getStoreBillsRef(storeCode);
+      final code = _resolveStoreCode(storeCode);
+      final offsetMin = await _resolveBusinessDayStartMinutes(code);
       final start = shift.openedAt - (10 * 60 * 1000);
       final end = (shift.closedAt ?? DateTime.now().millisecondsSinceEpoch) + (10 * 60 * 1000);
-      try {
-        final snap = await billsRef.orderByChild('createdAt').startAt(start).endAt(end).get().timeout(const Duration(seconds: 4));
-        if (snap.exists && snap.value != null) {
-          final deduped = ReportCalculator.mergeAndParseBills(snap.value);
-          final matched = deduped.where((b) => billBelongsToShift(b, shift)).toList();
-          if (matched.isNotEmpty) return matched;
-        }
-      } catch (_) {}
-      final startDt = DateTime.fromMillisecondsSinceEpoch(shift.openedAt);
-      final endDt = DateTime.fromMillisecondsSinceEpoch(shift.closedAt ?? DateTime.now().millisecondsSinceEpoch);
-      final all = await getStoreBills(
-        storeCode: storeCode,
-        startDate: startDt.subtract(const Duration(hours: 2)),
-        endDate: endDt.add(const Duration(hours: 2)),
+      final all = await _fetchBillsInMsWindow(
+        code,
+        start,
+        end,
+        businessDayStartMinutes: offsetMin,
       );
       return all.where((b) => billBelongsToShift(b, shift)).toList();
     } catch (_) {
       return <BillModel>[];
+    }
+  }
+
+  Future<CashShiftModel?> getCashShiftById(String shiftId, {String? storeCode}) async {
+    final sid = shiftId.trim();
+    if (sid.isEmpty) return null;
+    try {
+      final snap = await _getStoreCashShiftsRef(storeCode).child(sid).get().timeout(const Duration(seconds: 4));
+      if (!snap.exists || snap.value is! Map) return null;
+      return CashShiftModel.fromMap(Map<dynamic, dynamic>.from(snap.value as Map), sid);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<CashShiftModel>> getCashShiftsInRange({
+    String? storeCode,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) async {
+    final code = _resolveStoreCode(storeCode);
+    final offsetMin = await _resolveBusinessDayStartMinutes(code);
+    final window = BillQueryWindow.forBusinessDates(
+      startDate,
+      endDate,
+      businessDayStartMinutes: offsetMin,
+    );
+    // Ca có thể mở trước lúc lọc (ca qua đêm) → nới trước 24h rồi lọc lại ở client
+    final queryFrom = (window.fromMs - 24 * 3600 * 1000).toDouble();
+    final queryTo = window.toMs.toDouble();
+    try {
+      final raw = await _safeQueryGet(
+        _getStoreCashShiftsRef(code).orderByChild('openedAt').startAt(queryFrom).endAt(queryTo),
+      );
+      if (raw == null) return <CashShiftModel>[];
+      return scopeVisibleShifts(_parseShifts(raw));
+    } catch (_) {
+      return <CashShiftModel>[];
     }
   }
 

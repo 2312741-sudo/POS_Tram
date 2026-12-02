@@ -38,19 +38,39 @@ class _BillsTabState extends State<BillsTab> {
   final _auth = AuthService();
 
   List<BillModel> _allBills = [];
+  List<BillModel> _liveBills = [];
+  List<BillModel> _rangeFetchedBills = [];
   List<TableModel> _tables = [];
   bool _loading = true;
+  bool _rangeLoading = false;
+  int _fetchSeq = 0;
   Timer? _safetyTimer;
   StreamSubscription<List<BillModel>>? _billsSub;
   StreamSubscription<List<TableModel>>? _tablesSub;
 
   String _search = '';
-  String _dateFilter = 'TODAY'; // 'TODAY', 'YESTERDAY', 'WEEK', 'ALL', 'CUSTOM'
+  String _dateFilter = 'TODAY'; // 'TODAY', 'YESTERDAY', 'WEEK', 'THIS_MONTH', 'LAST_MONTH', 'ALL', 'CUSTOM'
   DateTime? _customDate;
   String _statusFilter = 'ALL'; // 'ALL', 'PAID', 'CANCELLED'
   String _paymentFilter = 'ALL'; // 'ALL', 'CASH', 'TRANSFER'
   String _zoneFilter = 'ALL'; // 'ALL', 'MANG_VE', or specific zone name
   String _tableFilter = 'ALL'; // 'ALL' or specific table name
+
+  void _applyActiveBillsFromSource() {
+    if (_dateFilter == 'TODAY') {
+      _allBills = _liveBills;
+      return;
+    }
+    if (_liveBills.isEmpty || _dateFilter == 'YESTERDAY' || _dateFilter == 'LAST_MONTH') {
+      _allBills = _rangeFetchedBills;
+      return;
+    }
+    final byId = <String, BillModel>{for (final b in _rangeFetchedBills) b.id: b};
+    for (final b in _liveBills) {
+      byId[b.id] = b;
+    }
+    _allBills = byId.values.toList();
+  }
 
   @override
   void initState() {
@@ -61,7 +81,8 @@ class _BillsTabState extends State<BillsTab> {
 
   void _syncFromShared() {
     if (widget.sharedBills != null) {
-      _allBills = widget.sharedBills!;
+      _liveBills = widget.sharedBills!;
+      _applyActiveBillsFromSource();
       _loading = widget.sharedBillsLoading ?? false;
     }
     if (widget.sharedTables != null) {
@@ -75,7 +96,8 @@ class _BillsTabState extends State<BillsTab> {
     if (widget.sharedBills != null &&
         (!identical(oldWidget.sharedBills, widget.sharedBills) ||
             oldWidget.sharedBillsLoading != widget.sharedBillsLoading)) {
-      _allBills = widget.sharedBills!;
+      _liveBills = widget.sharedBills!;
+      _applyActiveBillsFromSource();
       _loading = widget.sharedBillsLoading ?? false;
     }
     if (widget.sharedTables != null && !identical(oldWidget.sharedTables, widget.sharedTables)) {
@@ -109,11 +131,12 @@ class _BillsTabState extends State<BillsTab> {
         if (mounted && _loading) setState(() => _loading = false);
       });
 
-      _billsSub = _fb.myBillsStream().listen((b) {
+      _billsSub = _fb.myTodayBillsStream().listen((b) {
         _safetyTimer?.cancel();
         if (mounted) {
           setState(() {
-            _allBills = b;
+            _liveBills = b;
+            _applyActiveBillsFromSource();
             _loading = false;
           });
         }
@@ -130,6 +153,67 @@ class _BillsTabState extends State<BillsTab> {
           });
         }
       }, onError: (Object e) => debugPrint('Lỗi tải danh sách bàn: $e'));
+    }
+  }
+
+  Future<void> _loadRangeBills({bool forceRefresh = false}) async {
+    if (_dateFilter == 'TODAY') {
+      _fetchSeq++;
+      setState(() {
+        _rangeLoading = false;
+        _applyActiveBillsFromSource();
+      });
+      return;
+    }
+    final now = BusinessDay.now();
+    final today = DateTime(now.year, now.month, now.day);
+    DateTime? start;
+    DateTime? end;
+    switch (_dateFilter) {
+      case 'YESTERDAY':
+        final y = today.subtract(const Duration(days: 1));
+        start = y;
+        end = y;
+        break;
+      case 'WEEK':
+        start = today.subtract(Duration(days: today.weekday - 1));
+        end = today;
+        break;
+      case 'THIS_MONTH':
+        start = DateTime(today.year, today.month, 1);
+        end = today;
+        break;
+      case 'LAST_MONTH':
+        final lmEnd = DateTime(today.year, today.month, 0);
+        start = DateTime(lmEnd.year, lmEnd.month, 1);
+        end = lmEnd;
+        break;
+      case 'CUSTOM':
+        if (_customDate != null) {
+          start = DateTime(_customDate!.year, _customDate!.month, _customDate!.day);
+          end = start;
+        }
+        break;
+      case 'ALL':
+      default:
+        start = null;
+        end = null;
+        break;
+    }
+    final seq = ++_fetchSeq;
+    setState(() => _rangeLoading = true);
+    try {
+      final raw = await _fb.getStoreBills(startDate: start, endDate: end, forceRefresh: forceRefresh);
+      if (!mounted || seq != _fetchSeq) return;
+      setState(() {
+        _rangeFetchedBills = _fb.scopeVisibleBills(raw);
+        _rangeLoading = false;
+        _applyActiveBillsFromSource();
+      });
+    } catch (_) {
+      if (mounted && seq == _fetchSeq) {
+        setState(() => _rangeLoading = false);
+      }
     }
   }
 
@@ -257,6 +341,7 @@ class _BillsTabState extends State<BillsTab> {
         _dateFilter = 'CUSTOM';
         _customDate = picked;
       });
+      _loadRangeBills();
     }
   }
 
@@ -306,14 +391,14 @@ class _BillsTabState extends State<BillsTab> {
     return RefreshIndicator(
       color: context.tc.primary,
       onRefresh: () async {
+        await _loadRangeBills(forceRefresh: true);
         if (widget.onRefresh != null) {
           await widget.onRefresh!();
-        } else {
-          setState(() {});
         }
       },
       child: Column(
         children: [
+          if (_rangeLoading) const LinearProgressIndicator(minHeight: 2),
           // Filter & Search Header Box
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
@@ -623,7 +708,10 @@ class _BillsTabState extends State<BillsTab> {
   Widget _buildDateChip(String label, String key) {
     final isSelected = _dateFilter == key;
     return InkWell(
-      onTap: () => setState(() => _dateFilter = key),
+      onTap: () {
+        setState(() => _dateFilter = key);
+        _loadRangeBills();
+      },
       borderRadius: BorderRadius.circular(20),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

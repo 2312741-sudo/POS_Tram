@@ -41,14 +41,39 @@ class _RevenueTabState extends State<RevenueTab> {
   final _auth = AuthService();
 
   List<BillModel> _bills = [];
+  List<BillModel> _liveBills = [];
+  List<BillModel> _rangeFetchedBills = [];
   List<TableModel> _tables = [];
   bool _loading = true;
+  bool _rangeLoading = false;
+  int _fetchSeq = 0;
   Timer? _safetyTimer;
   StreamSubscription<List<BillModel>>? _billsSub;
   StreamSubscription<List<TableModel>>? _tablesSub;
 
   RevenueTabType _tab = RevenueTabType.day;
   int _offset = 0;
+
+  bool get _isLiveToday => _tab == RevenueTabType.day && _offset == 0;
+
+  void _applyActiveBillsFromSource() {
+    if (_isLiveToday) {
+      _bills = _liveBills;
+      return;
+    }
+    final range = _currentRange;
+    final end = range['end'] as DateTime;
+    final todayStart = DateTime(_now.year, _now.month, _now.day);
+    if (!end.isBefore(todayStart) && _liveBills.isNotEmpty) {
+      final byId = <String, BillModel>{for (final b in _rangeFetchedBills) b.id: b};
+      for (final b in _liveBills) {
+        byId[b.id] = b;
+      }
+      _bills = byId.values.toList();
+    } else {
+      _bills = _rangeFetchedBills;
+    }
+  }
 
   @override
   void initState() {
@@ -59,7 +84,8 @@ class _RevenueTabState extends State<RevenueTab> {
 
   void _syncFromShared() {
     if (widget.sharedBills != null) {
-      _bills = widget.sharedBills!;
+      _liveBills = widget.sharedBills!;
+      _applyActiveBillsFromSource();
       _loading = widget.sharedBillsLoading ?? false;
     }
     if (widget.sharedTables != null) {
@@ -73,7 +99,8 @@ class _RevenueTabState extends State<RevenueTab> {
     if (widget.sharedBills != null &&
         (!identical(oldWidget.sharedBills, widget.sharedBills) ||
             oldWidget.sharedBillsLoading != widget.sharedBillsLoading)) {
-      _bills = widget.sharedBills!;
+      _liveBills = widget.sharedBills!;
+      _applyActiveBillsFromSource();
       _loading = widget.sharedBillsLoading ?? false;
     }
     if (widget.sharedTables != null && !identical(oldWidget.sharedTables, widget.sharedTables)) {
@@ -108,11 +135,12 @@ class _RevenueTabState extends State<RevenueTab> {
         if (mounted && _loading) setState(() => _loading = false);
       });
 
-      _billsSub = _fb.myBillsStream().listen((b) {
+      _billsSub = _fb.myTodayBillsStream().listen((b) {
         _safetyTimer?.cancel();
         if (mounted) {
           setState(() {
-            _bills = b;
+            _liveBills = b;
+            _applyActiveBillsFromSource();
             _loading = false;
           });
         }
@@ -129,6 +157,35 @@ class _RevenueTabState extends State<RevenueTab> {
           });
         }
       }, onError: (Object e) => debugPrint('Lỗi tải danh sách bàn: $e'));
+    }
+  }
+
+  Future<void> _onPeriodChanged({bool forceRefresh = false}) async {
+    if (_isLiveToday) {
+      _fetchSeq++;
+      setState(() {
+        _rangeLoading = false;
+        _applyActiveBillsFromSource();
+      });
+      return;
+    }
+    final range = _currentRange;
+    final start = range['start'] as DateTime;
+    final end = range['end'] as DateTime;
+    final seq = ++_fetchSeq;
+    setState(() => _rangeLoading = true);
+    try {
+      final raw = await _fb.getStoreBills(startDate: start, endDate: end, forceRefresh: forceRefresh);
+      if (!mounted || seq != _fetchSeq) return;
+      setState(() {
+        _rangeFetchedBills = _fb.scopeVisibleBills(raw);
+        _rangeLoading = false;
+        _applyActiveBillsFromSource();
+      });
+    } catch (_) {
+      if (mounted && seq == _fetchSeq) {
+        setState(() => _rangeLoading = false);
+      }
     }
   }
 
@@ -270,6 +327,7 @@ class _RevenueTabState extends State<RevenueTab> {
         _tab = RevenueTabType.day;
         _offset = daysDiff >= 0 ? daysDiff : 0;
       });
+      _onPeriodChanged();
     }
   }
 
@@ -315,10 +373,9 @@ class _RevenueTabState extends State<RevenueTab> {
     return RefreshIndicator(
       color: context.tc.primary,
       onRefresh: () async {
+        await _onPeriodChanged(forceRefresh: true);
         if (widget.onRefresh != null) {
           await widget.onRefresh!();
-        } else {
-          setState(() {});
         }
       },
       child: ListView(
@@ -385,6 +442,7 @@ class _RevenueTabState extends State<RevenueTab> {
                     _tab = RevenueTabType.day;
                     _offset = 0;
                   });
+                  _onPeriodChanged();
                 }, _tab == RevenueTabType.day && _offset == 0),
                 const SizedBox(width: 8),
                 _buildQuickFilterChip('Hôm qua', () {
@@ -392,6 +450,7 @@ class _RevenueTabState extends State<RevenueTab> {
                     _tab = RevenueTabType.day;
                     _offset = 1;
                   });
+                  _onPeriodChanged();
                 }, _tab == RevenueTabType.day && _offset == 1),
                 const SizedBox(width: 8),
                 _buildQuickFilterChip('Tháng này', () {
@@ -399,6 +458,7 @@ class _RevenueTabState extends State<RevenueTab> {
                     _tab = RevenueTabType.month;
                     _offset = 0;
                   });
+                  _onPeriodChanged();
                 }, _tab == RevenueTabType.month && _offset == 0),
                 const SizedBox(width: 8),
                 _buildQuickFilterChip('Tháng trước', () {
@@ -406,6 +466,7 @@ class _RevenueTabState extends State<RevenueTab> {
                     _tab = RevenueTabType.month;
                     _offset = 1;
                   });
+                  _onPeriodChanged();
                 }, _tab == RevenueTabType.month && _offset == 1),
               ],
             ),
@@ -426,7 +487,10 @@ class _RevenueTabState extends State<RevenueTab> {
                 IconButton(
                   icon: const Icon(LucideIcons.chevronLeft),
                   tooltip: 'Kỳ trước',
-                  onPressed: () => setState(() => _offset++),
+                  onPressed: () {
+                    setState(() => _offset++);
+                    _onPeriodChanged();
+                  },
                 ),
                 Expanded(
                   child: InkWell(
@@ -455,11 +519,20 @@ class _RevenueTabState extends State<RevenueTab> {
                 IconButton(
                   icon: const Icon(LucideIcons.chevronRight),
                   tooltip: 'Kỳ sau',
-                  onPressed: _offset > 0 ? () => setState(() => _offset--) : null,
+                  onPressed: _offset > 0
+                      ? () {
+                          setState(() => _offset--);
+                          _onPeriodChanged();
+                        }
+                      : null,
                 ),
               ],
             ),
           ),
+          if (_rangeLoading) ...[
+            const SizedBox(height: 8),
+            const LinearProgressIndicator(minHeight: 2),
+          ],
           const SizedBox(height: 16),
 
           // 4. Grid Thẻ Thống Kê
@@ -865,10 +938,13 @@ class _RevenueTabState extends State<RevenueTab> {
     final isSelected = _tab == type;
     return Expanded(
       child: InkWell(
-        onTap: () => setState(() {
-          _tab = type;
-          _offset = 0;
-        }),
+        onTap: () {
+          setState(() {
+            _tab = type;
+            _offset = 0;
+          });
+          _onPeriodChanged();
+        },
         borderRadius: BorderRadius.circular(10),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 8),

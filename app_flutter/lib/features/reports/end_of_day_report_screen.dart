@@ -46,6 +46,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
   List<CashShiftModel> _shifts = [];
   List<StoreInfoModel> _stores = [];
   bool _loading = true;
+  int _fetchSeq = 0;
   String? _errorMessage;
 
   // Stream subscriptions & safety timer
@@ -168,45 +169,47 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
 
   Future<void> _refreshData() async {
     await _loadProducts();
-    _loadData();
+    _loadData(forceRefresh: true);
   }
 
-  void _loadData() {
+  ({DateTime? start, DateTime? end}) _resolveRangeDates() {
+    final now = BusinessDay.now();
+    final today = DateTime(now.year, now.month, now.day);
+    switch (_selectedDateRange) {
+      case 'TODAY':
+        return (start: today, end: today);
+      case 'YESTERDAY':
+        final y = today.subtract(const Duration(days: 1));
+        return (start: y, end: y);
+      case '7DAYS':
+        return (start: today.subtract(const Duration(days: 7)), end: today);
+      case 'THIS_MONTH':
+        return (start: DateTime(now.year, now.month, 1), end: today);
+      case 'LAST_MONTH':
+        final lastMonthEnd = DateTime(now.year, now.month, 0);
+        return (
+          start: DateTime(lastMonthEnd.year, lastMonthEnd.month, 1),
+          end: lastMonthEnd,
+        );
+      case 'CUSTOM':
+        if (_customStartDate == null) return (start: null, end: null);
+        final s = DateTime(_customStartDate!.year, _customStartDate!.month, _customStartDate!.day);
+        final e = _customEndDate != null
+            ? DateTime(_customEndDate!.year, _customEndDate!.month, _customEndDate!.day)
+            : s;
+        return (start: s, end: e);
+      default:
+        return (start: today, end: today);
+    }
+  }
+
+  void _loadData({bool forceRefresh = false}) {
     _safetyTimeoutTimer?.cancel();
     _billsSub?.cancel();
     _tablesSub?.cancel();
     _shiftsSub?.cancel();
-
-    setState(() {
-      _loading = true;
-      _errorMessage = null;
-    });
-
-    // Timeout an toàn phòng ngừa: sau 3.5s nếu stream chưa phát sự kiện thì gọi nạp trực tiếp qua getStoreBills
-    _safetyTimeoutTimer = Timer(const Duration(milliseconds: 3500), () {
-      _fallbackDirectFetch();
-    });
-
-    final billsStream = _selectedStoreCode.isNotEmpty
-        ? _fb.storeBillsStream(storeCode: _selectedStoreCode).map(_fb.scopeVisibleBills)
-        : _fb.myBillsStream();
-
-    _billsSub = billsStream.listen(
-      (b) {
-        _safetyTimeoutTimer?.cancel();
-        if (mounted) {
-          setState(() {
-            _bills = b;
-            _loading = false;
-            _errorMessage = null;
-          });
-        }
-      },
-      onError: (Object e) {
-        debugPrint('Lỗi tải hóa đơn: $e');
-        _fallbackDirectFetch();
-      },
-    );
+    _billsSub = null;
+    _shiftsSub = null;
 
     _tablesSub = _fb.tablesStream().listen(
       (t) {
@@ -215,27 +218,89 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
       onError: (Object e) => debugPrint('Lỗi tải danh sách bàn: $e'),
     );
 
-    _shiftsSub = _fb.cashShiftsStream().listen(
-      (s) {
-        if (mounted) setState(() => _shifts = s);
-      },
-      onError: (Object e) => debugPrint('Lỗi tải ca làm việc: $e'),
-    );
+    final targetStore = _selectedStoreCode.isNotEmpty ? _selectedStoreCode : _auth.currentStoreCode;
+    final isLiveToday = _selectedDateRange == 'TODAY' && targetStore == _auth.currentStoreCode;
+
+    if (isLiveToday) {
+      _fetchSeq++;
+      setState(() {
+        _loading = _bills.isEmpty;
+        _errorMessage = null;
+      });
+      _safetyTimeoutTimer = Timer(const Duration(seconds: 6), () {
+        if (mounted && _loading) setState(() => _loading = false);
+      });
+
+      _billsSub = _fb.myTodayBillsStream(storeCode: targetStore).listen(
+        (b) {
+          _safetyTimeoutTimer?.cancel();
+          if (mounted) {
+            setState(() {
+              _bills = b;
+              _loading = false;
+              _errorMessage = null;
+            });
+          }
+        },
+        onError: (Object e) {
+          debugPrint('Lỗi tải hóa đơn: $e');
+          if (mounted) {
+            setState(() {
+              _loading = false;
+              if (_bills.isEmpty) {
+                _errorMessage = 'Không thể tải dữ liệu tự động. Vui lòng bấm làm mới để thử lại.';
+              }
+            });
+          }
+        },
+      );
+
+      _shiftsSub = _fb.cashShiftsStream().listen(
+        (s) {
+          if (mounted) setState(() => _shifts = s);
+        },
+        onError: (Object e) => debugPrint('Lỗi tải ca làm việc: $e'),
+      );
+      return;
+    }
+
+    _fetchRangeData(targetStore: targetStore, forceRefresh: forceRefresh);
   }
 
-  Future<void> _fallbackDirectFetch() async {
+  Future<void> _fetchRangeData({required String targetStore, bool forceRefresh = false}) async {
+    final range = _resolveRangeDates();
+    final seq = ++_fetchSeq;
+    setState(() {
+      _loading = true;
+      _errorMessage = null;
+    });
     try {
-      final bills = await _fb.getStoreBills(storeCode: _selectedStoreCode);
-      if (mounted) {
-        setState(() {
-          if (_bills.isEmpty && bills.isNotEmpty) {
-            _bills = _fb.scopeVisibleBills(bills);
-          }
-          _loading = false;
-        });
-      }
+      final billsFuture = _fb.getStoreBills(
+        storeCode: targetStore,
+        startDate: range.start,
+        endDate: range.end,
+        forceRefresh: forceRefresh,
+      );
+      final shiftsFuture = (range.start != null && range.end != null)
+          ? _fb.getCashShiftsInRange(
+              storeCode: targetStore,
+              startDate: range.start!,
+              endDate: range.end!,
+            )
+          : _fb.getRecentCashShifts(forceRefresh: forceRefresh);
+
+      final results = await Future.wait<dynamic>([billsFuture, shiftsFuture]);
+      if (!mounted || seq != _fetchSeq) return;
+      final fetchedBills = results[0] as List<BillModel>;
+      final fetchedShifts = results[1] as List<CashShiftModel>;
+      setState(() {
+        _bills = _fb.scopeVisibleBills(fetchedBills);
+        _shifts = fetchedShifts;
+        _loading = false;
+        _errorMessage = null;
+      });
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _fetchSeq) {
         setState(() {
           _loading = false;
           if (_bills.isEmpty) {
@@ -722,6 +787,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
                       _customStartDate = picked.start;
                       _customEndDate = picked.end;
                     });
+                    _loadData();
                   }
                 },
               ),
@@ -749,6 +815,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
       onTap: () {
         setState(() => _selectedDateRange = val);
         Navigator.pop(ctx);
+        _loadData();
       },
     );
   }

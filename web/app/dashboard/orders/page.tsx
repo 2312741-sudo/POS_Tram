@@ -31,6 +31,7 @@ import { buildProductCodeMap, resolveProductCode, type CodeLine } from "@/lib/pr
 import { buildToppingLookup } from "@/lib/topping-split";
 import { exportHistory, exportSingleBillExcel, exportCancellationReport } from "@/lib/export";
 import { useDashboardData, HistoryOrder } from "@/lib/data-context";
+import { presetToYmdRange, useRangeBills } from "@/lib/use-bills-range";
 import { billItemDiscount, billLevelDiscount, billPaymentPortions, billPointsDiscount, billPointsUsed, billStatusLabel, calculateCancellationReport, getBillTimestamp, formatNumber, formatVND, isMixedPayment, isQrManuallyConfirmed, isRevenueBill } from "@/lib/reports";
 import { billDeletedItems } from "@/lib/item-deletion";
 import { baseTableName } from "@/lib/table-status";
@@ -52,7 +53,6 @@ export default function OrdersPage() {
   const [showSamples, setShowSamples] = useState(false);
   const canManageSamples =
     isOwnerOrManager(user?.roleId || user?.role, user?.isRootOwner) && hasPermission(user, "CREATE_SAMPLE_DATA") && currentStoreCode !== "ALL";
-  const loading = !historyLoaded && historyData.length === 0;
   const [search, setSearch] = useState("");
   const [datePreset, setDatePreset] = useState<"ALL" | "TODAY" | "YESTERDAY" | "7DAYS" | "THIS_MONTH" | "LAST_MONTH" | "CUSTOM">("TODAY");
   const [filterDate, setFilterDate] = useState("");
@@ -62,6 +62,26 @@ export default function OrdersPage() {
   const [filterTable, setFilterTable] = useState("");
   const [page, setPage] = useState(1);
   const [selectedOrder, setSelectedOrder] = useState<HistoryOrder | null>(null);
+
+  const queryRange = useMemo(
+    () =>
+      presetToYmdRange(datePreset, nowMs(), businessDayStartFor(currentStoreCode), {
+        customStart: filterDate,
+        customEnd: filterDate,
+        sevenDaysLookback: 7,
+      }),
+    [datePreset, filterDate, currentStoreCode]
+  );
+  const { bills: rangeBills, loading: billsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: queryRange.toYmd,
+    allTime: queryRange.allTime,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
+  const loading = billsLoading;
 
   const isTakeaway = (order: HistoryOrder) => {
     const t = (order.tableName || "").toLowerCase();
@@ -73,10 +93,10 @@ export default function OrdersPage() {
   const availableZones = useMemo(() => {
     const set = new Set<string>();
     tables.forEach((t) => { if (t.zone) set.add(t.zone); });
-    historyData.forEach((h) => { if (h.zone) set.add(h.zone); });
+    rangeBills.forEach((h) => { if (h.zone) set.add(h.zone); });
     const list = Array.from(set).filter((z) => !z.toLowerCase().includes("mang về") && !z.toLowerCase().includes("mang ve")).sort();
     return ["Mang về", ...list];
-  }, [tables, historyData]);
+  }, [tables, rangeBills]);
 
   const availableTables = useMemo(() => {
     const set = new Set<string>();
@@ -86,13 +106,13 @@ export default function OrdersPage() {
         if (t.name) set.add(baseTableName(t.name));
       }
     });
-    historyData.forEach((h) => {
+    rangeBills.forEach((h) => {
       if (!filterZone || h.zone === filterZone || (filterZone === "Mang về" && isTakeaway(h))) {
         if (h.tableName) set.add(baseTableName(h.tableName));
       }
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  }, [tables, historyData, filterZone]);
+  }, [tables, rangeBills, filterZone]);
 
   const filtered = useMemo(() => {
     // Ngày kinh doanh: lùi "bây giờ" và mốc hóa đơn theo giờ bắt đầu ngày của cửa hàng
@@ -100,7 +120,7 @@ export default function OrdersPage() {
     const now = new Date(nowMs() - cutoffMs);
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-    return historyData.filter((h) => {
+    return rangeBills.filter((h) => {
       const matchSearch =
         !search ||
         (h.billCode || "").toLowerCase().includes(search.toLowerCase()) ||
@@ -147,7 +167,7 @@ export default function OrdersPage() {
 
       return matchSearch && matchDate && matchMethod && matchZone && matchTable && matchStatus;
     });
-  }, [historyData, search, datePreset, filterDate, filterMethod, filterStatus, filterZone, filterTable, currentStoreCode]);
+  }, [rangeBills, search, datePreset, filterDate, filterMethod, filterStatus, filterZone, filterTable, currentStoreCode]);
 
   // Aggregate stats: chỉ cộng tiền đơn đã thanh toán (đơn hủy vẫn hiển thị trong danh sách nhưng không tính doanh thu)
   const revenueBills = useMemo(() => filtered.filter((h) => isRevenueBill(h)), [filtered]);

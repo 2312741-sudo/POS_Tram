@@ -41,6 +41,7 @@ class _CashShiftDialogState extends State<CashShiftDialog> with SingleTickerProv
   late TabController _tabController;
   StreamSubscription<List<CashShiftModel>>? _shiftSub;
   StreamSubscription<List<BillModel>>? _billsSub;
+  int? _subscribedBillsSinceMs;
   List<BillModel> _shiftBills = [];
 
   final _initialCashCtrl = TextEditingController(text: '250,000');
@@ -127,16 +128,30 @@ class _CashShiftDialogState extends State<CashShiftDialog> with SingleTickerProv
         }
         _isLoading = false;
       });
+      if (_currentShift != null) {
+        _ensureBillsSub(minSinceMs: _currentShift!.openedAt);
+      }
     });
 
-    _billsSub = _fb.myBillsStream().listen((bills) {
+    _ensureBillsSub(minSinceMs: _currentShift?.openedAt);
+
+    _loadShift();
+  }
+
+  void _ensureBillsSub({int? minSinceMs}) {
+    if (_billsSub != null &&
+        (minSinceMs == null ||
+            (_subscribedBillsSinceMs != null && _subscribedBillsSinceMs! <= minSinceMs))) {
+      return;
+    }
+    _subscribedBillsSinceMs = minSinceMs;
+    _billsSub?.cancel();
+    _billsSub = _fb.myTodayBillsStream(minSinceMs: minSinceMs).listen((bills) {
       if (!mounted) return;
       setState(() {
         _shiftBills = bills;
       });
     });
-
-    _loadShift();
   }
 
   @override
@@ -166,6 +181,9 @@ class _CashShiftDialogState extends State<CashShiftDialog> with SingleTickerProv
         }
         _isLoading = false;
       });
+      if (_currentShift != null) {
+        _ensureBillsSub(minSinceMs: _currentShift!.openedAt);
+      }
     }
   }
 

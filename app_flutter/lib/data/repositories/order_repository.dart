@@ -11,7 +11,6 @@ import '../../core/domain/kitchen_sla.dart';
 import '../models/staff_call_model.dart';
 import '../../core/domain/menu_copy.dart';
 import '../../core/domain/zone_plan.dart';
-import '../../core/reports/report_calculator.dart';
 import '../../core/reports/report_models.dart';
 import '../../core/utils/format_utils.dart';
 import '../models/app_models.dart';
@@ -21,6 +20,7 @@ import '../services/loyalty_service.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/permissions/app_permissions.dart';
 import 'seed_data.dart';
+import 'today_bills_store.dart';
 
 class OrderRepository {
   final DatabaseReference Function() _getRoot;
@@ -31,6 +31,7 @@ class OrderRepository {
   final DatabaseReference Function() _getZonesRef;
   final DatabaseReference Function() _getKitchenOrdersRef;
   final DatabaseReference Function() _getOnlineOrdersRef;
+  final TodayBillsStore _todayBillsStore;
   final Future<void> Function(AuditLogModel log) _logAction;
   /// Hủy / xóa hóa đơn đã thanh toán → trừ ở ca đã thu tiền (ReportRepository.reverseBillFromShift), trả mô tả
   final Future<String> Function(BillModel bill)? _onReverseBillShift;
@@ -44,6 +45,7 @@ class OrderRepository {
     required DatabaseReference Function() getZonesRef,
     required DatabaseReference Function() getKitchenOrdersRef,
     required DatabaseReference Function() getOnlineOrdersRef,
+    required TodayBillsStore todayBillsStore,
     required Future<void> Function(AuditLogModel log) logAction,
     Future<String> Function(BillModel bill)? onReverseBillShift,
   })  : _getRoot = getRoot,
@@ -54,6 +56,7 @@ class OrderRepository {
         _getZonesRef = getZonesRef,
         _getKitchenOrdersRef = getKitchenOrdersRef,
         _getOnlineOrdersRef = getOnlineOrdersRef,
+        _todayBillsStore = todayBillsStore,
         _logAction = logAction,
         _onReverseBillShift = onReverseBillShift;
 
@@ -1376,66 +1379,8 @@ class OrderRepository {
   }
 
   // ==================== BILLS ====================
-  final Map<String, List<BillModel>> _cachedBillsByStore = {};
-
-  Stream<List<BillModel>> billsStream() {
-    final storeCode = _currentStoreCode;
-    final bRef = billsRef;
-    final hRef = storeCode.isNotEmpty
-        ? _root.child('stores').child(storeCode).child('history')
-        : null;
-
-    return Stream<List<BillModel>>.multi((controller) {
-      final cached = _cachedBillsByStore[storeCode];
-      if (cached != null) {
-        controller.add(cached);
-      }
-
-      Object? latestRawBills;
-      Object? latestRawHistory;
-      bool hasBillsSnapshot = false;
-
-      void emitMerged() {
-        if (controller.isClosed) return;
-        try {
-          final merged = ReportCalculator.mergeAndParseBills(latestRawBills, latestRawHistory);
-          if (storeCode.isNotEmpty) {
-            _cachedBillsByStore[storeCode] = merged;
-          }
-          controller.add(merged);
-        } catch (_) {
-          controller.add(_cachedBillsByStore[storeCode] ?? const <BillModel>[]);
-        }
-      }
-
-      final billsSub = bRef.onValue.listen(
-        (event) {
-          hasBillsSnapshot = true;
-          latestRawBills = event.snapshot.value;
-          emitMerged();
-        },
-        onError: (_) {
-          if (!controller.isClosed) {
-            controller.add(_cachedBillsByStore[storeCode] ?? const <BillModel>[]);
-          }
-        },
-      );
-
-      final historySub = hRef?.onValue.listen(
-        (event) {
-          latestRawHistory = event.snapshot.value;
-          if (hasBillsSnapshot || latestRawHistory != null) {
-            emitMerged();
-          }
-        },
-        onError: (_) {},
-      );
-
-      controller.onCancel = () {
-        billsSub.cancel();
-        historySub?.cancel();
-      };
-    }, isBroadcast: true);
+  Stream<List<BillModel>> billsStream({int? minSinceMs}) {
+    return _todayBillsStore.stream(storeCode: _currentStoreCode, minSinceMs: minSinceMs);
   }
 
   Future<BillModel?> getBill(String billId) async {
@@ -2687,8 +2632,12 @@ class OrderRepository {
   }
 
   // ==================== KITCHEN ORDERS & ONLINE ORDERS ====================
+  static const int _kitchenLiveWindowMs = 24 * 3600 * 1000;
+  static const int _onlineLiveWindowMs = 7 * 24 * 3600 * 1000;
+
   Stream<List<KitchenOrderModel>> kitchenOrdersStream() {
-    return kitchenOrdersRef.onValue.map<List<KitchenOrderModel>>((event) {
+    final sinceMs = (DateTime.now().millisecondsSinceEpoch - _kitchenLiveWindowMs).toDouble();
+    return kitchenOrdersRef.orderByChild('timestamp').startAt(sinceMs).onValue.map<List<KitchenOrderModel>>((event) {
       if (!event.snapshot.exists || event.snapshot.value == null) return <KitchenOrderModel>[];
       final map = Map<dynamic, dynamic>.from(event.snapshot.value as Map);
       return map.entries
@@ -2786,7 +2735,8 @@ class OrderRepository {
   }) async {
     if (removeQty <= 0) return;
     try {
-      final snap = await kitchenOrdersRef.get().timeout(const Duration(seconds: 4));
+      final sinceMs = (DateTime.now().millisecondsSinceEpoch - _kitchenLiveWindowMs).toDouble();
+      final snap = await kitchenOrdersRef.orderByChild('timestamp').startAt(sinceMs).get().timeout(const Duration(seconds: 4));
       if (!snap.exists || snap.value is! Map) return;
       final want = _kitchenItemKey(line.toMap());
       var left = removeQty;
@@ -2832,7 +2782,8 @@ class OrderRepository {
   /// Hủy cả hóa đơn / dọn bàn: huỷ toàn bộ món của các phiếu bếp chưa xong của bàn
   Future<void> cancelKitchenOrdersForTable({required String tableName, String? orderCode}) async {
     try {
-      final snap = await kitchenOrdersRef.get().timeout(const Duration(seconds: 4));
+      final sinceMs = (DateTime.now().millisecondsSinceEpoch - _kitchenLiveWindowMs).toDouble();
+      final snap = await kitchenOrdersRef.orderByChild('timestamp').startAt(sinceMs).get().timeout(const Duration(seconds: 4));
       if (!snap.exists || snap.value is! Map) return;
       final updates = <String, Object?>{};
       for (final e in (snap.value as Map).entries) {
@@ -2975,14 +2926,15 @@ class OrderRepository {
 
   /// Các lời gọi chưa ai xác nhận trong [maxAge] gần nhất, mới nhất trước.
   Stream<List<StaffCallModel>> pendingStaffCallsStream({Duration maxAge = const Duration(hours: 2)}) {
-    return staffCallsRefFor().onValue.map<List<StaffCallModel>>((event) {
+    final cutoff = DateTime.now().millisecondsSinceEpoch - maxAge.inMilliseconds;
+    return staffCallsRefFor().orderByChild('createdAt').startAt(cutoff.toDouble()).onValue.map<List<StaffCallModel>>((event) {
       final v = event.snapshot.value;
       if (!event.snapshot.exists || v is! Map) return <StaffCallModel>[];
-      final cutoff = DateTime.now().millisecondsSinceEpoch - maxAge.inMilliseconds;
+      final nowCutoff = DateTime.now().millisecondsSinceEpoch - maxAge.inMilliseconds;
       return v.entries
           .where((e) => e.value is Map)
           .map((e) => StaffCallModel.fromMap(Map<dynamic, dynamic>.from(e.value as Map), key: e.key.toString()))
-          .where((c) => !c.acknowledged && c.createdAt >= cutoff)
+          .where((c) => !c.acknowledged && c.createdAt >= nowCutoff)
           .toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     }).handleError((_) => <StaffCallModel>[]);
@@ -3054,7 +3006,8 @@ class OrderRepository {
 
   /// Lắng nghe các đơn món bếp đã nấu xong và chưa được nhân viên mang ra bàn trong 1-2 tiếng qua.
   Stream<List<KitchenOrderModel>> readyToServeKitchenOrdersStream({Duration maxAge = const Duration(hours: 2)}) {
-    return kitchenOrdersRef.onValue.map<List<KitchenOrderModel>>((event) {
+    final sinceMs = (DateTime.now().millisecondsSinceEpoch - _kitchenLiveWindowMs).toDouble();
+    return kitchenOrdersRef.orderByChild('timestamp').startAt(sinceMs).onValue.map<List<KitchenOrderModel>>((event) {
       if (!event.snapshot.exists || event.snapshot.value == null) return <KitchenOrderModel>[];
       final map = Map<dynamic, dynamic>.from(event.snapshot.value as Map);
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -3072,7 +3025,8 @@ class OrderRepository {
   }
 
   Stream<List<OnlineOrderModel>> onlineOrdersStream() {
-    return onlineOrdersRef.onValue.map<List<OnlineOrderModel>>((event) {
+    final sinceMs = (DateTime.now().millisecondsSinceEpoch - _onlineLiveWindowMs).toDouble();
+    return onlineOrdersRef.orderByChild('timestamp').startAt(sinceMs).onValue.map<List<OnlineOrderModel>>((event) {
       if (!event.snapshot.exists || event.snapshot.value == null) return <OnlineOrderModel>[];
       final map = Map<dynamic, dynamic>.from(event.snapshot.value as Map);
       return map.entries

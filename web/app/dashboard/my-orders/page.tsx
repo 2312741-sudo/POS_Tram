@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { ClipboardList, Search, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useDashboardData, type HistoryOrder } from "@/lib/data-context";
+import { presetToYmdRange, useRangeBills } from "@/lib/use-bills-range";
 import { scopeOwnBills, type BillOwnerFields } from "@/lib/bill-scope";
 import { businessDayStartFor } from "@/lib/business-day";
 import { nowMs } from "@/lib/kitchen";
@@ -21,14 +22,31 @@ const fmtTime = (ms: number) => (ms > 0 ? new Date(ms).toLocaleString("vi-VN") :
 /** Lịch sử đơn do CHÍNH tài khoản lập / thu tiền — mọi vai trò xem được (chỉ đọc) */
 export default function MyOrdersPage() {
   const { user } = useAuth();
-  const { historyData, historyLoaded, currentStoreCode } = useDashboardData();
+  const { stores, historyData, historyLoaded, currentStoreCode } = useDashboardData();
   const [range, setRange] = useState<(typeof RANGES)[number]["id"]>("TODAY");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<HistoryOrder | null>(null);
 
+  const queryRange = useMemo(
+    () =>
+      presetToYmdRange(range, nowMs(), businessDayStartFor(currentStoreCode), {
+        sevenDaysLookback: 6,
+      }),
+    [range, currentStoreCode]
+  );
+  const { bills: rangeBills, loading: billsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: queryRange.toYmd,
+    allTime: queryRange.allTime,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
+
   const mine = useMemo(
-    () => scopeOwnBills(historyData as unknown as (HistoryOrder & BillOwnerFields)[], { uid: user?.uid, username: user?.username }),
-    [historyData, user?.uid, user?.username]
+    () => scopeOwnBills(rangeBills as unknown as (HistoryOrder & BillOwnerFields)[], { uid: user?.uid, username: user?.username }),
+    [rangeBills, user?.uid, user?.username]
   );
 
   const rows = useMemo(() => {
@@ -88,7 +106,7 @@ export default function MyOrdersPage() {
             </tr>
           </thead>
           <tbody>
-            {!historyLoaded && rows.length === 0 ? (
+            {billsLoading && rows.length === 0 ? (
               <tr><td colSpan={5} style={{ padding: 32, textAlign: "center" }}>Đang tải...</td></tr>
             ) : rows.length === 0 ? (
               <tr><td colSpan={5} style={{ padding: 32, textAlign: "center", color: "var(--subtext)" }}>Chưa có đơn nào trong khoảng này</td></tr>

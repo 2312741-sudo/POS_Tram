@@ -30,6 +30,8 @@ class _CashShiftsScreenState extends State<CashShiftsScreen> {
   Timer? _safetyTimeoutTimer;
   final Map<String, List<BillModel>> _shiftBillsCache = {};
   bool _loading = true;
+  bool _rangeLoading = false;
+  int _rangeFetchSeq = 0;
   String _searchQuery = '';
   String _statusFilter = 'ALL'; // ALL, OPEN, CLOSED
   DateTime? _selectedDate;
@@ -825,6 +827,7 @@ Ghi chú: ${shift.notes}
 
           // Quick Date Filter Chips
           _buildDateFilterChips(),
+          if (_rangeLoading) const LinearProgressIndicator(minHeight: 2),
 
           // List of shifts
           Expanded(
@@ -883,6 +886,34 @@ Ghi chú: ${shift.notes}
     return a.year == b.year && a.month == b.month && a.day == b.day;
   }
 
+  Future<void> _selectDateFilter(DateTime? picked) async {
+    setState(() => _selectedDate = picked);
+    if (picked == null) {
+      _rangeFetchSeq++;
+      setState(() => _rangeLoading = false);
+      return;
+    }
+    final seq = ++_rangeFetchSeq;
+    setState(() => _rangeLoading = true);
+    try {
+      final fetched = await _fb.getCashShiftsInRange(startDate: picked, endDate: picked);
+      if (!mounted || seq != _rangeFetchSeq) return;
+      final byId = <String, CashShiftModel>{for (final s in _shifts) s.id: s};
+      for (final s in fetched) {
+        byId[s.id] = s;
+      }
+      final merged = byId.values.toList()..sort((a, b) => b.openedAt.compareTo(a.openedAt));
+      setState(() {
+        _shifts = merged;
+        _rangeLoading = false;
+      });
+    } catch (_) {
+      if (mounted && seq == _rangeFetchSeq) {
+        setState(() => _rangeLoading = false);
+      }
+    }
+  }
+
   Widget _buildDateFilterChips() {
     final now = BusinessDay.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -923,9 +954,9 @@ Ghi chú: ${shift.notes}
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
       child: Row(
         children: [
-          chip('Tất cả ngày', isAll, () => setState(() => _selectedDate = null)),
-          chip('Hôm nay', isToday, () => setState(() => _selectedDate = today)),
-          chip('Hôm qua', isYesterday, () => setState(() => _selectedDate = yesterday)),
+          chip('Tất cả ngày', isAll, () => _selectDateFilter(null)),
+          chip('Hôm nay', isToday, () => _selectDateFilter(today)),
+          chip('Hôm qua', isYesterday, () => _selectDateFilter(yesterday)),
           chip(
             isCustom ? DateFormat('dd/MM/yyyy').format(_selectedDate!) : 'Chọn ngày...',
             isCustom,
@@ -937,14 +968,14 @@ Ghi chú: ${shift.notes}
                 lastDate: DateTime(2030),
               );
               if (picked != null) {
-                setState(() => _selectedDate = picked);
+                _selectDateFilter(picked);
               }
             },
             icon: LucideIcons.calendar,
           ),
           if (_selectedDate != null)
             InkWell(
-              onTap: () => setState(() => _selectedDate = null),
+              onTap: () => _selectDateFilter(null),
               borderRadius: BorderRadius.circular(12),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),

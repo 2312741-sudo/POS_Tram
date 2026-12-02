@@ -34,6 +34,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useDashboardData } from "@/lib/data-context";
+import { useAuth } from "@/lib/auth";
+import { useRangeBills, useRangeShifts } from "@/lib/use-bills-range";
 import { businessDayStartFor } from "@/lib/business-day";
 import { buildProductCodeMap } from "@/lib/product-code";
 import { buildToppingLookup } from "@/lib/topping-split";
@@ -177,6 +179,7 @@ function Kpi({ title, value, sub, icon: Icon, color, delta }: { title: string; v
 }
 
 export default function ReportsHubPage() {
+  const { user } = useAuth();
   const { stores, currentStoreCode, setCurrentStoreCode, historyData, historyLoaded, products, cashShifts, tables, usersList } = useDashboardData();
   const [kind, setKind] = useState<ReportKind>("overview");
   const [preset, setPreset] = useState<ReportRangePreset>("TODAY");
@@ -203,15 +206,41 @@ export default function ReportsHubPage() {
   const rangeLabel = formatRangeLabel(range);
   const prevRange = useMemo(() => previousRange(range), [range]);
 
+  const { bills: rangeRawBills, loading: billsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: range.from,
+    toYmd: range.to,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
+  const { bills: prevRawBills, loading: prevBillsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: prevRange.from,
+    toYmd: prevRange.to,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+    enabled: compare,
+  });
+  const { shifts: rangeShifts, loading: shiftsLoading } = useRangeShifts({
+    currentStoreCode,
+    stores,
+    fromYmd: range.from,
+    toYmd: range.to,
+    liveShifts: cashShifts,
+    actingUser: user,
+  });
+
   const storeBills = useMemo(
-    () => historyData.filter((b) => currentStoreCode === "ALL" || !b.storeCode || b.storeCode === currentStoreCode),
-    [historyData, currentStoreCode]
+    () => rangeRawBills.filter((b) => currentStoreCode === "ALL" || !b.storeCode || b.storeCode === currentStoreCode),
+    [rangeRawBills, currentStoreCode]
   );
 
   // Danh sách nhân viên đầy đủ và không trùng lặp (ưu tiên Họ và tên)
   const staffEntries = useMemo(
-    () => buildHubStaffEntries(storeBills, usersList, cashShifts, { activeOnly: true }),
-    [storeBills, usersList, cashShifts]
+    () => buildHubStaffEntries(storeBills, usersList, rangeShifts, { activeOnly: true }),
+    [storeBills, usersList, rangeShifts]
   );
   const activeStaffEntry = useMemo(
     () => staffEntries.find((s) => s.id === staff),
@@ -239,18 +268,19 @@ export default function ReportsHubPage() {
   );
   const prevBills = useMemo(() => {
     if (!compare) return [];
-    const prev = storeBills.filter((b) => inReportRange(b, prevRange));
+    const prevStore = prevRawBills.filter((b) => currentStoreCode === "ALL" || !b.storeCode || b.storeCode === currentStoreCode);
+    const prev = prevStore.filter((b) => inReportRange(b, prevRange));
     return GOODS_STAFF_KINDS.has(kind) ? goodsHubBills(prev, shiftId, staff, staffFilterOpts) : filterHubBills(prev, shiftId, staff, staffFilterOpts);
-  }, [compare, storeBills, prevRange, shiftId, staff, staffFilterOpts, kind]);
+  }, [compare, prevRawBills, currentStoreCode, prevRange, shiftId, staff, staffFilterOpts, kind]);
 
   const shifts = useMemo(() => {
     const cutoff = businessDayStartFor(currentStoreCode);
-    return cashShifts.filter((s) => {
+    return rangeShifts.filter((s) => {
       if (currentStoreCode !== "ALL" && s.storeCode && s.storeCode !== currentStoreCode) return false;
       const d = businessToday(Number(s.openedAt) || 0, cutoff);
       return d >= range.from && d <= range.to;
     });
-  }, [cashShifts, currentStoreCode, range]);
+  }, [rangeShifts, currentStoreCode, range]);
 
   const productsMap = useMemo(() => {
     const map: Record<string | number, ProductLookup> = {};
@@ -299,7 +329,7 @@ export default function ReportsHubPage() {
   }, [kind, bills, productsMap]);
 
   const meta = REPORT_KINDS.find((k) => k.kind === kind)!;
-  const loading = !historyLoaded && historyData.length === 0;
+  const loading = billsLoading || (compare && prevBillsLoading) || shiftsLoading;
   const filterNote = [shiftId !== "ALL" ? `Ca ${shifts.find((s) => String(s.shiftId || s.id || "") === shiftId)?.shiftName || shiftId}` : "", staff !== "ALL" ? `NV ${staff}` : ""].filter(Boolean).join(" • ");
 
   const exportOpts = () => ({

@@ -12,6 +12,7 @@ import '../repositories/seed_data.dart';
 import '../repositories/auth_repository.dart';
 import '../repositories/order_repository.dart';
 import '../repositories/report_repository.dart';
+import '../repositories/today_bills_store.dart';
 import 'export_service.dart';
 import 'inventory_service.dart';
 import 'campaign_service.dart';
@@ -33,6 +34,7 @@ class FirebaseService {
   static final FirebaseService _instance = FirebaseService._internal();
   factory FirebaseService() => _instance;
   FirebaseService._internal() {
+    _todayBillsStore = TodayBillsStore(getRootRef: () => _root);
     _authRepo = AuthRepository(
       getRoot: () => _root,
       getUsersRef: () => usersRef,
@@ -45,6 +47,7 @@ class FirebaseService {
       getStoreInfoRef: () => storeInfoRef,
       getAuditLogsRef: () => auditLogsRef,
       getCashShiftsRef: () => _root.child('stores').child(_currentStoreCode).child('cash_shifts'),
+      todayBillsStore: _todayBillsStore,
       onSwitchStore: (code) => switchStore(code),
     );
     _orderRepo = OrderRepository(
@@ -56,6 +59,7 @@ class FirebaseService {
       getZonesRef: () => zonesRef,
       getKitchenOrdersRef: () => kitchenOrdersRef,
       getOnlineOrdersRef: () => onlineOrdersRef,
+      todayBillsStore: _todayBillsStore,
       logAction: (log) => _reportRepo.logAction(log),
       onReverseBillShift: (bill) => _reportRepo.reverseBillFromShift(bill),
     );
@@ -68,6 +72,7 @@ class FirebaseService {
   bool _initialized = false;
   bool get isInitialized => _initialized;
 
+  late final TodayBillsStore _todayBillsStore;
   late final AuthRepository _authRepo;
   late final OrderRepository _orderRepo;
   late final ReportRepository _reportRepo;
@@ -96,11 +101,12 @@ class FirebaseService {
         app: Firebase.app(),
         databaseURL: 'https://tramapp-36f53-default-rtdb.asia-southeast1.firebasedatabase.app',
       );
-      _root = dbInstance.ref();
+      // Bắt buộc gọi setPersistenceEnabled / setPersistenceCacheSizeBytes TRƯỚC khi lấy .ref()
       try {
         dbInstance.setPersistenceEnabled(true);
-        dbInstance.setPersistenceCacheSizeBytes(10000000);
+        dbInstance.setPersistenceCacheSizeBytes(40 * 1024 * 1024);
       } catch (_) {}
+      _root = dbInstance.ref();
     } catch (_) {
       _root = FirebaseDatabase.instance.ref();
     }
@@ -114,6 +120,7 @@ class FirebaseService {
 
   void clearSession() {
     _currentStoreCode = 'TRAM01';
+    _todayBillsStore.clearAll();
     _orderRepo.clearProductsCache();
     _reportRepo.clearSession();
     _syncDependentServices();
@@ -121,6 +128,7 @@ class FirebaseService {
 
   void switchStore(String storeCode) {
     _currentStoreCode = storeCode.toUpperCase().trim();
+    _todayBillsStore.clearAll();
     _reportRepo.clearShiftCache();
     _syncDependentServices();
     _scheduleStockRetry();
@@ -295,11 +303,18 @@ class FirebaseService {
       );
 
   // ==================== BILLS ====================
-  Stream<List<BillModel>> billsStream() => _orderRepo.billsStream();
+  Stream<List<BillModel>> billsStream({int? minSinceMs}) => _orderRepo.billsStream(minSinceMs: minSinceMs);
 
   /// Hóa đơn tài khoản hiện tại được phép thấy: nhân viên chỉ thấy HĐ của mình (người thu tiền hoặc
   /// người tạo/thêm món); chủ/quản lý (VIEW_ALL_BILLS_HISTORY) thấy tất cả. Lọc phía client.
-  Stream<List<BillModel>> myBillsStream() => _orderRepo.billsStream().map((b) => scopeVisibleBills(b));
+  Stream<List<BillModel>> myBillsStream({int? minSinceMs}) =>
+      _orderRepo.billsStream(minSinceMs: minSinceMs).map((b) => scopeVisibleBills(b));
+
+  Stream<List<BillModel>> todayBillsStream({String? storeCode, int? minSinceMs}) =>
+      _reportRepo.storeBillsStream(storeCode: storeCode, minSinceMs: minSinceMs);
+
+  Stream<List<BillModel>> myTodayBillsStream({String? storeCode, int? minSinceMs}) =>
+      todayBillsStream(storeCode: storeCode, minSinceMs: minSinceMs).map((b) => scopeVisibleBills(b));
 
   List<BillModel> scopeVisibleBills(Iterable<BillModel> bills, {String? filterUsername}) {
     final id = _reportRepo.shiftIdentity;
@@ -656,11 +671,31 @@ class FirebaseService {
 
   Future<void> openCashShift(CashShiftModel shift) => _reportRepo.openCashShift(shift);
 
-  Stream<List<BillModel>> storeBillsStream({String? storeCode}) =>
-      _reportRepo.storeBillsStream(storeCode: storeCode);
+  Stream<List<BillModel>> storeBillsStream({String? storeCode, int? minSinceMs}) =>
+      _reportRepo.storeBillsStream(storeCode: storeCode, minSinceMs: minSinceMs);
 
-  Future<List<BillModel>> getStoreBills({String? storeCode, DateTime? startDate, DateTime? endDate}) =>
-      _reportRepo.getStoreBills(storeCode: storeCode, startDate: startDate, endDate: endDate);
+  Future<List<BillModel>> getStoreBills({
+    String? storeCode,
+    DateTime? startDate,
+    DateTime? endDate,
+    bool forceRefresh = false,
+  }) =>
+      _reportRepo.getStoreBills(
+        storeCode: storeCode,
+        startDate: startDate,
+        endDate: endDate,
+        forceRefresh: forceRefresh,
+      );
+
+  Future<List<CashShiftModel>> getCashShiftsInRange({
+    String? storeCode,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) =>
+      _reportRepo.getCashShiftsInRange(storeCode: storeCode, startDate: startDate, endDate: endDate);
+
+  Future<CashShiftModel?> getCashShiftById(String shiftId, {String? storeCode}) =>
+      _reportRepo.getCashShiftById(shiftId, storeCode: storeCode);
 
   Future<Map<int, ProductModel>> getProductsMap({String? storeCode}) =>
       _reportRepo.getProductsMap(storeCode: storeCode);

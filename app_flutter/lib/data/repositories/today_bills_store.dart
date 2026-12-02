@@ -1,0 +1,291 @@
+// lib/data/repositories/today_bills_store.dart
+//
+// Một nguồn hóa đơn dùng chung (TodayBillsStore) cho các màn hình realtime trong ngày:
+// bán hàng, Quản lý (Tổng quan / Doanh thu / Hóa đơn hôm nay), ca két, cuối ngày hôm nay.
+// Chỉ lắng nghe hóa đơn từ đầu NGÀY KINH DOANH (hoặc từ lúc mở ca hiện tại nếu vắt qua ngày),
+// tự động dời cửa sổ khi `BusinessDay.startMinutes` đổi hoặc khi đồng hồ qua mốc ngày mới.
+
+import 'dart:async';
+import 'package:firebase_database/firebase_database.dart';
+import '../../core/domain/business_day.dart';
+import '../../core/reports/bill_query_window.dart';
+import '../../core/reports/report_calculator.dart';
+import '../models/bill_model.dart';
+
+class _TodaySubscriber {
+  final MultiStreamController<List<BillModel>> controller;
+  final int? minSinceMs;
+
+  _TodaySubscriber(this.controller, this.minSinceMs);
+}
+
+class _StoreTodayEntry {
+  final String storeCode;
+  final Set<_TodaySubscriber> subscribers = <_TodaySubscriber>{};
+
+  List<BillModel>? cachedBills;
+  int? activeSinceMs;
+  bool attached = false;
+
+  Object? billsByTs;
+  Object? billsByCreated;
+  Object? billsByCancelled;
+  Object? historyByTs;
+  Object? historyByCancelled;
+
+  bool hasPrimaryBillsSnapshot = false;
+  bool hasPrimaryHistorySnapshot = false;
+
+  StreamSubscription<DatabaseEvent>? subBillsTs;
+  StreamSubscription<DatabaseEvent>? subBillsCreated;
+  StreamSubscription<DatabaseEvent>? subBillsCancelled;
+  StreamSubscription<DatabaseEvent>? subHistoryTs;
+  StreamSubscription<DatabaseEvent>? subHistoryCancelled;
+  Timer? rolloverTimer;
+
+  _StoreTodayEntry(this.storeCode);
+
+  int? get earliestSubscriberSinceMs {
+    int? minVal;
+    for (final s in subscribers) {
+      final v = s.minSinceMs;
+      if (v != null && v > 0 && (minVal == null || v < minVal)) {
+        minVal = v;
+      }
+    }
+    return minVal;
+  }
+
+  void cancelRtdbSubscriptions() {
+    subBillsTs?.cancel();
+    subBillsCreated?.cancel();
+    subBillsCancelled?.cancel();
+    subHistoryTs?.cancel();
+    subHistoryCancelled?.cancel();
+    subBillsTs = null;
+    subBillsCreated = null;
+    subBillsCancelled = null;
+    subHistoryTs = null;
+    subHistoryCancelled = null;
+    rolloverTimer?.cancel();
+    rolloverTimer = null;
+    attached = false;
+    activeSinceMs = null;
+  }
+
+  void resetRawSnapshots() {
+    billsByTs = null;
+    billsByCreated = null;
+    billsByCancelled = null;
+    historyByTs = null;
+    historyByCancelled = null;
+    hasPrimaryBillsSnapshot = false;
+    hasPrimaryHistorySnapshot = false;
+  }
+}
+
+class TodayBillsStore {
+  final DatabaseReference Function() _getRootRef;
+  final Map<String, _StoreTodayEntry> _entries = <String, _StoreTodayEntry>{};
+  bool _listeningBusinessDay = false;
+
+  TodayBillsStore({required DatabaseReference Function() getRootRef}) : _getRootRef = getRootRef;
+
+  void _ensureBusinessDayListener() {
+    if (_listeningBusinessDay) return;
+    _listeningBusinessDay = true;
+    BusinessDay.addStartMinutesListener(_onBusinessDayChanged);
+  }
+
+  void _maybeRemoveBusinessDayListener() {
+    if (!_listeningBusinessDay) return;
+    final hasAnyActive = _entries.values.any((e) => e.subscribers.isNotEmpty);
+    if (!hasAnyActive) {
+      _listeningBusinessDay = false;
+      BusinessDay.removeStartMinutesListener(_onBusinessDayChanged);
+    }
+  }
+
+  void _onBusinessDayChanged(int _) {
+    for (final entry in _entries.values.toList()) {
+      if (entry.subscribers.isNotEmpty) {
+        _syncEntryWindow(entry);
+      }
+    }
+  }
+
+  /// Stream broadcast dùng chung theo [storeCode]. Truyền [minSinceMs] nếu cần nới cửa sổ
+  /// về trước lúc mở ca hiện tại (ca mở vắt qua giờ bắt đầu ngày kinh doanh).
+  Stream<List<BillModel>> stream({required String storeCode, int? minSinceMs}) {
+    final code = storeCode.trim().toUpperCase();
+    return Stream<List<BillModel>>.multi((controller) {
+      final entry = _entries.putIfAbsent(code, () => _StoreTodayEntry(code));
+      final sub = _TodaySubscriber(controller, minSinceMs);
+      entry.subscribers.add(sub);
+      _ensureBusinessDayListener();
+
+      if (entry.cachedBills != null && !controller.isClosed) {
+        controller.add(entry.cachedBills!);
+      }
+
+      _syncEntryWindow(entry);
+
+      controller.onCancel = () {
+        entry.subscribers.remove(sub);
+        if (entry.subscribers.isEmpty) {
+          entry.cancelRtdbSubscriptions();
+          entry.resetRawSnapshots();
+          _maybeRemoveBusinessDayListener();
+        } else {
+          // Thu hẹp lại cửa sổ nếu subscriber cuối cùng yêu cầu mở rộng đã thoát
+          _syncEntryWindow(entry);
+        }
+      };
+    }, isBroadcast: true);
+  }
+
+  void _syncEntryWindow(_StoreTodayEntry entry) {
+    if (entry.subscribers.isEmpty || entry.storeCode.isEmpty) return;
+    final desiredSinceMs = BillQueryWindow.liveSinceMs(
+      earliestOpenShiftMs: entry.earliestSubscriberSinceMs,
+    );
+    if (entry.attached && entry.activeSinceMs == desiredSinceMs) return;
+
+    entry.cancelRtdbSubscriptions();
+    entry.resetRawSnapshots();
+    entry.attached = true;
+    entry.activeSinceMs = desiredSinceMs;
+
+    final storeNode = _getRootRef().child('stores').child(entry.storeCode);
+    final bRef = storeNode.child('bills');
+    final hRef = storeNode.child('history');
+    final sinceNum = desiredSinceMs.toDouble();
+
+    void onSubError() {
+      if (entry.subscribers.isEmpty) return;
+      final fallback = entry.cachedBills ?? const <BillModel>[];
+      for (final s in entry.subscribers.toList()) {
+        if (!s.controller.isClosed) {
+          s.controller.add(fallback);
+        }
+      }
+    }
+
+    entry.subBillsTs = bRef.orderByChild('timestamp').startAt(sinceNum).onValue.listen(
+      (ev) {
+        entry.hasPrimaryBillsSnapshot = true;
+        entry.billsByTs = ev.snapshot.exists ? ev.snapshot.value : null;
+        _emitEntry(entry);
+      },
+      onError: (_) => onSubError(),
+    );
+
+    entry.subBillsCreated = bRef.orderByChild('createdAt').startAt(sinceNum).onValue.listen(
+      (ev) {
+        entry.billsByCreated = ev.snapshot.exists ? ev.snapshot.value : null;
+        if (entry.hasPrimaryBillsSnapshot || entry.billsByCreated != null) {
+          _emitEntry(entry);
+        }
+      },
+      onError: (_) {},
+    );
+
+    entry.subBillsCancelled = bRef.orderByChild('cancelledAt').startAt(sinceNum).onValue.listen(
+      (ev) {
+        entry.billsByCancelled = ev.snapshot.exists ? ev.snapshot.value : null;
+        if (entry.hasPrimaryBillsSnapshot || entry.billsByCancelled != null) {
+          _emitEntry(entry);
+        }
+      },
+      onError: (_) {},
+    );
+
+    entry.subHistoryTs = hRef.orderByChild('timestamp').startAt(sinceNum).onValue.listen(
+      (ev) {
+        entry.hasPrimaryHistorySnapshot = true;
+        entry.historyByTs = ev.snapshot.exists ? ev.snapshot.value : null;
+        if (entry.hasPrimaryBillsSnapshot || entry.historyByTs != null) {
+          _emitEntry(entry);
+        }
+      },
+      onError: (_) {},
+    );
+
+    entry.subHistoryCancelled = hRef.orderByChild('cancelledAt').startAt(sinceNum).onValue.listen(
+      (ev) {
+        entry.historyByCancelled = ev.snapshot.exists ? ev.snapshot.value : null;
+        if (entry.hasPrimaryBillsSnapshot || entry.historyByCancelled != null) {
+          _emitEntry(entry);
+        }
+      },
+      onError: (_) {},
+    );
+
+    entry.rolloverTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (entry.subscribers.isEmpty) return;
+      final nextSinceMs = BillQueryWindow.liveSinceMs(
+        earliestOpenShiftMs: entry.earliestSubscriberSinceMs,
+      );
+      if (nextSinceMs != entry.activeSinceMs) {
+        _syncEntryWindow(entry);
+      }
+    });
+  }
+
+  void _emitEntry(_StoreTodayEntry entry) {
+    if (entry.subscribers.isEmpty) return;
+    if (!entry.hasPrimaryBillsSnapshot &&
+        !entry.hasPrimaryHistorySnapshot &&
+        entry.billsByCreated == null &&
+        entry.billsByCancelled == null &&
+        entry.historyByCancelled == null) {
+      return;
+    }
+    try {
+      final mergedRawBills = BillQueryWindow.mergeRawNodeSnapshots([
+        entry.billsByTs,
+        entry.billsByCreated,
+        entry.billsByCancelled,
+      ]);
+      final mergedRawHistory = BillQueryWindow.mergeRawNodeSnapshots([
+        entry.historyByTs,
+        entry.historyByCancelled,
+      ]);
+      final parsed = ReportCalculator.mergeAndParseBills(mergedRawBills, mergedRawHistory);
+      entry.cachedBills = parsed;
+      for (final s in entry.subscribers.toList()) {
+        if (!s.controller.isClosed) {
+          s.controller.add(parsed);
+        }
+      }
+    } catch (_) {
+      final fallback = entry.cachedBills ?? const <BillModel>[];
+      for (final s in entry.subscribers.toList()) {
+        if (!s.controller.isClosed) {
+          s.controller.add(fallback);
+        }
+      }
+    }
+  }
+
+  void clearStore(String storeCode) {
+    final code = storeCode.trim().toUpperCase();
+    final entry = _entries.remove(code);
+    if (entry != null) {
+      entry.cancelRtdbSubscriptions();
+      entry.resetRawSnapshots();
+      entry.cachedBills = null;
+    }
+    _maybeRemoveBusinessDayListener();
+  }
+
+  void clearAll() {
+    for (final entry in _entries.values) {
+      entry.cancelRtdbSubscriptions();
+      entry.resetRawSnapshots();
+      entry.cachedBills = null;
+    }
+    _entries.clear();
+    _maybeRemoveBusinessDayListener();
+  }
+}

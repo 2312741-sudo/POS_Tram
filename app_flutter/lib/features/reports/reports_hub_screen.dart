@@ -104,6 +104,7 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
 
   bool _loading = true;
   bool _exporting = false;
+  int _fetchSeq = 0;
   String? _errorMessage;
   Timer? _safetyTimer;
   StreamSubscription<List<BillModel>>? _billsSub;
@@ -155,7 +156,7 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
     super.initState();
     _selectedKind = widget.initialReport;
     _selectedStoreCode = _auth.currentStoreCode.isNotEmpty ? _auth.currentStoreCode : _fb.currentStoreCode;
-    _applyDateRange(DateRangeFilter.today);
+    _applyDateRange(DateRangeFilter.today, reload: false);
     _loadInitialData();
   }
 
@@ -170,7 +171,7 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
     super.dispose();
   }
 
-  void _applyDateRange(DateRangeFilter filter) {
+  void _applyDateRange(DateRangeFilter filter, {bool reload = true}) {
     final now = BusinessDay.now(); // ngày kinh doanh (Cài đặt cửa hàng)
     final today = DateTime(now.year, now.month, now.day);
     setState(() {
@@ -202,31 +203,17 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
           break;
       }
     });
+    if (reload) {
+      _loadRangeData();
+    }
   }
 
-  Future<void> _loadInitialData() async {
+  Future<void> _loadInitialData({bool forceRefresh = false}) async {
     _safetyTimer?.cancel();
     _billsSub?.cancel();
     _shiftsSub?.cancel();
     _tablesSub?.cancel();
     _productsSub?.cancel();
-
-    _safetyTimer = Timer(const Duration(seconds: 4), () async {
-      if (!mounted) return;
-      if (_allBills.isEmpty) {
-        final fallback = await _fb.getStoreBills(storeCode: _selectedStoreCode);
-        if (mounted && _allBills.isEmpty && fallback.isNotEmpty) {
-          setState(() {
-            _allBills = _fb.scopeVisibleBills(fallback);
-            _loading = false;
-          });
-          return;
-        }
-      }
-      if (mounted && _loading) {
-        setState(() => _loading = false);
-      }
-    });
 
     setState(() {
       _loading = true;
@@ -243,26 +230,6 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
           }
         });
       }
-
-      // Listen streams
-      _billsSub = _fb.storeBillsStream(storeCode: _selectedStoreCode).listen((bills) {
-        _safetyTimer?.cancel();
-        if (mounted) {
-          setState(() {
-            _allBills = _fb.scopeVisibleBills(bills);
-            _loading = false;
-          });
-        }
-      }, onError: (e) {
-        if (mounted) setState(() {
-          _errorMessage = 'Lỗi tải hóa đơn: $e';
-          _loading = false;
-        });
-      });
-
-      _shiftsSub = _fb.cashShiftsStream().listen((shifts) {
-        if (mounted) setState(() => _allShifts = shifts);
-      });
 
       _tablesSub = _fb.tablesStream().listen((t) {
         if (mounted) setState(() => _tables = t);
@@ -295,11 +262,103 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
           if (mounted && usersStore == _selectedStoreCode) setState(() => _userList = users);
         }).catchError((_) {});
       }
+
+      await _loadRangeData(forceRefresh: forceRefresh);
     } catch (e) {
       if (mounted) {
         setState(() {
           _loading = false;
           _errorMessage = 'Không thể tải dữ liệu: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadRangeData({bool forceRefresh = false}) async {
+    _safetyTimer?.cancel();
+    _billsSub?.cancel();
+    _shiftsSub?.cancel();
+    _billsSub = null;
+    _shiftsSub = null;
+
+    final targetStore = _selectedStoreCode.isNotEmpty ? _selectedStoreCode : _auth.currentStoreCode;
+    final isLiveToday = _dateFilter == DateRangeFilter.today &&
+        !_comparePreviousPeriod &&
+        targetStore == _auth.currentStoreCode;
+
+    if (isLiveToday) {
+      _fetchSeq++;
+      setState(() {
+        _loading = _allBills.isEmpty;
+        _errorMessage = null;
+      });
+      _safetyTimer = Timer(const Duration(seconds: 6), () {
+        if (mounted && _loading) {
+          setState(() => _loading = false);
+        }
+      });
+
+      _billsSub = _fb.myTodayBillsStream(storeCode: targetStore).listen((bills) {
+        _safetyTimer?.cancel();
+        if (mounted) {
+          setState(() {
+            _allBills = bills;
+            _loading = false;
+            _errorMessage = null;
+          });
+        }
+      }, onError: (e) {
+        if (mounted) {
+          setState(() {
+            _errorMessage = 'Lỗi tải hóa đơn: $e';
+            _loading = false;
+          });
+        }
+      });
+
+      _shiftsSub = _fb.cashShiftsStream().listen((shifts) {
+        if (mounted) setState(() => _allShifts = shifts);
+      });
+      return;
+    }
+
+    final days = _endDate.difference(_startDate).inDays + 1;
+    final fetchStart = _comparePreviousPeriod ? _startDate.subtract(Duration(days: days)) : _startDate;
+    final fetchEnd = _endDate;
+    final seq = ++_fetchSeq;
+    setState(() {
+      _loading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final results = await Future.wait<dynamic>([
+        _fb.getStoreBills(
+          storeCode: targetStore,
+          startDate: fetchStart,
+          endDate: fetchEnd,
+          forceRefresh: forceRefresh,
+        ),
+        _fb.getCashShiftsInRange(
+          storeCode: targetStore,
+          startDate: fetchStart,
+          endDate: fetchEnd,
+        ),
+      ]);
+      if (!mounted || seq != _fetchSeq) return;
+      final bills = results[0] as List<BillModel>;
+      final shifts = results[1] as List<CashShiftModel>;
+      setState(() {
+        _allBills = _fb.scopeVisibleBills(bills);
+        _allShifts = shifts;
+        _loading = false;
+        _errorMessage = null;
+      });
+    } catch (e) {
+      if (mounted && seq == _fetchSeq) {
+        setState(() {
+          _loading = false;
+          _errorMessage = 'Lỗi tải hóa đơn: $e';
         });
       }
     }
@@ -911,7 +970,7 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
           IconButton(
             icon: const Icon(LucideIcons.refreshCw, size: 20),
             tooltip: 'Tải lại',
-            onPressed: _loadInitialData,
+            onPressed: () => _loadInitialData(forceRefresh: true),
           ),
         ],
       ),
@@ -1121,7 +1180,10 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
                   Checkbox(
                     value: _comparePreviousPeriod,
                     activeColor: context.tc.primary,
-                    onChanged: (v) => setState(() => _comparePreviousPeriod = v ?? false),
+                    onChanged: (v) {
+                      setState(() => _comparePreviousPeriod = v ?? false);
+                      _loadRangeData();
+                    },
                   ),
                   Text('So sánh kỳ trước', style: GoogleFonts.beVietnamPro(fontSize: 11)),
                 ],
@@ -1146,6 +1208,7 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
         _startDate = picked.start;
         _endDate = picked.end;
       });
+      _loadRangeData();
     }
   }
 

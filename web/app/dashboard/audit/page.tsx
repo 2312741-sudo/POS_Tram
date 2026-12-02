@@ -34,6 +34,9 @@ import { buildProductCodeMap, resolveProductCode } from "@/lib/product-code";
 import { exportAuditLogs, exportCancellationReport, exportDeletionReport } from "@/lib/export";
 import { deletionReportFromAuditLogs } from "@/lib/item-deletion";
 import { useDashboardData, AuditLogItem } from "@/lib/data-context";
+import { businessDayStartFor } from "@/lib/business-day";
+import { addDaysYmd, ymdFromEpochMs } from "@/lib/bill-range";
+import { useRangeBills } from "@/lib/use-bills-range";
 import { calculateCancellationReport, formatVND } from "@/lib/reports";
 import { normalizeRoleId, ROLE_OWNER, ROLE_MANAGER, ROLE_KITCHEN, STAFF_ROLE_LABEL } from "@/lib/roles";
 
@@ -235,7 +238,7 @@ function getRoleName(role?: string): string {
 const PAGE_SIZE = 25;
 
 export default function AuditPage() {
-  const { auditLogs: recentLogs, historyData, stores, currentStoreCode, loading: ctxLoading, products } = useDashboardData();
+  const { auditLogs: recentLogs, historyData, historyLoaded, stores, currentStoreCode, loading: ctxLoading, products } = useDashboardData();
   const codeMap = useMemo(() => buildProductCodeMap(products), [products]);
 
   // Khoảng ngày: mặc định chỉ có 150 thao tác mới nhất / chi nhánh (tải sẵn). Chọn khoảng ngày → tải ĐỦ thao tác
@@ -293,9 +296,22 @@ export default function AuditPage() {
   // "Báo cáo xóa món": tổng hợp theo lý do / nhân viên từ audit log DELETE_ITEM
   const [showDeletionReport, setShowDeletionReport] = useState(false);
 
+  const startMin = businessDayStartFor(currentStoreCode);
+  const billsFromYmd = range ? addDaysYmd(ymdFromEpochMs(range.from, startMin), -1) : undefined;
+  const billsToYmd = range ? ymdFromEpochMs(range.to, startMin) : undefined;
+  const { bills: rangeBills } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: billsFromYmd,
+    toYmd: billsToYmd,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+    enabled: !!range,
+  });
+
   const cancellationReport = useMemo(() => {
-    return calculateCancellationReport(historyData);
-  }, [historyData]);
+    return calculateCancellationReport(range ? rangeBills : historyData);
+  }, [range, rangeBills, historyData]);
 
   const targetStoreInfo = useMemo(() => {
     if (currentStoreCode === "ALL") return { storeName: "Tất cả chi nhánh", storeCode: "ALL" };

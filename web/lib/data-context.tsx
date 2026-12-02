@@ -1,9 +1,12 @@
 "use client";
 import { resolveStaffUid } from "./staff-key";
-import { normalizeBusinessDayStart, setBusinessDayConfig } from "./business-day";
+import { businessDayRange, businessDayStartFor, normalizeBusinessDayStart, setBusinessDayConfig } from "./business-day";
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { db, auth, functions } from "./firebase";
-import { ref, onValue, set, update, remove, get, push, query, limitToLast, orderByChild } from "firebase/database";
+import { ref, onValue, set, update, remove, get, push, query, limitToLast, orderByChild, startAt } from "firebase/database";
+import { sanitizeHistoryOrder } from "./bill-sanitize";
+import { invalidateRangeBillsCache, mergeRawSnapshots } from "./bill-range";
+import { businessToday } from "./staff-sales-report";
 import { hasNumericProductId, nextProductId } from "./product-code";
 import { planKitchenCancel } from "./kitchen";
 import { onAuthStateChanged } from "firebase/auth";
@@ -520,135 +523,7 @@ function parseActionLogs(table: TableItem): OrderActionLog[] {
   return [];
 }
 
-function sanitizeHistoryOrder(raw: RtdbNode, id: string): HistoryOrder {
-  const mapItem = (it: RtdbNode): OrderItem => {
-    // Bỏ ảnh base64 (nặng) khỏi dòng món lịch sử
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { imageBase64, ...rest } = it;
-    return {
-      ...rest,
-      price: Number(rest.price || 0),
-      quantity: Number(rest.quantity || rest.count || 1),
-      costPrice: rest.costPrice != null ? Number(rest.costPrice) : (rest.unitCost != null ? Number(rest.unitCost) : 0),
-      unitCost: rest.unitCost != null ? Number(rest.unitCost) : (rest.costPrice != null ? Number(rest.costPrice) : 0),
-      lineCostPrice: rest.lineCostPrice != null ? Number(rest.lineCostPrice) : undefined,
-      lineGrossAmount: rest.lineGrossAmount != null ? Number(rest.lineGrossAmount) : undefined,
-      lineTotal: rest.lineTotal != null ? Number(rest.lineTotal) : undefined,
-      discountAmount: Number(rest.discountAmount || 0),
-    };
-  };
-
-  let items: OrderItem[] = [];
-  if (Array.isArray(raw.items)) {
-    items = raw.items.map(mapItem);
-  } else if (raw.itemsJson) {
-    try {
-      const parsed = typeof raw.itemsJson === "string" ? JSON.parse(raw.itemsJson) : raw.itemsJson;
-      if (Array.isArray(parsed)) {
-        items = parsed.map(mapItem);
-      }
-    } catch {
-      items = [];
-    }
-  }
-
-  // Parse actionLogs
-  let actionLogs: OrderActionLog[] = [];
-  if (Array.isArray(raw.actionLogs)) {
-    actionLogs = raw.actionLogs;
-  } else if (raw.actionLogsJson) {
-    try {
-      const parsed = typeof raw.actionLogsJson === "string" ? JSON.parse(raw.actionLogsJson) : raw.actionLogsJson;
-      if (Array.isArray(parsed)) {
-        actionLogs = parsed;
-      }
-    } catch {
-      actionLogs = [];
-    }
-  }
-
-  // Determine orderStaff (Người nhận đơn / người nhận order)
-  let orderStaff = raw.orderStaff || "";
-  if (!orderStaff) {
-    const staffSet = new Set<string>();
-    items.forEach((it) => {
-      if (it.orderedByName) staffSet.add(it.orderedByName);
-    });
-    if (staffSet.size > 0) {
-      orderStaff = Array.from(staffSet).join(", ");
-    } else {
-      orderStaff = raw.staffFullName || raw.creatorName || raw.username || "Nhân viên Order";
-    }
-  }
-
-  // Determine cashierName (Người thanh toán / thu ngân)
-  const cashierName = raw.cashierName || raw.staffFullName || raw.username || raw.createdBy || "Thu ngân";
-
-  // If actionLogs is empty, synthesize realistic logs based on order info for seamless display
-  if (actionLogs.length === 0) {
-    const timeCreated = raw.createdAt || raw.timestamp || Date.now();
-    const timeClosed = raw.closedAt || raw.timestamp || Date.now();
-    actionLogs = [
-      {
-        timestamp: timeCreated,
-        staffFullName: orderStaff,
-        action: "ADD_ITEMS",
-        details: `${orderStaff} tạo order & nhận ${items.length || 1} món (${items.map((it) => it.name).join(", ") || "Order bàn"})`,
-      },
-      {
-        timestamp: timeClosed,
-        staffFullName: cashierName,
-        action: "PAY_BILL",
-        details: `${cashierName} thanh toán hóa đơn ${new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(Number(raw.totalAmount || raw.finalAmount) || 0)} (${raw.paymentMethod || "Tiền mặt"})`,
-      },
-    ];
-  }
-
-  // Không đoán mã chi nhánh — nơi gọi sẽ gán theo nút stores/{storeCode} chứa hóa đơn
-  const storeCode: string | undefined = raw.storeCode || undefined;
-  const subTotal = Number(raw.subTotal != null ? raw.subTotal : (raw.totalAmount || 0));
-  const finalAmount = Number(raw.finalAmount != null ? raw.finalAmount : (raw.totalAmount || 0));
-  const totalAmount = finalAmount;
-  const totalDiscount = Number(raw.totalDiscount != null ? raw.totalDiscount : (raw.discountAmount || 0));
-  const discountAmount = totalDiscount;
-  const vatAmount = Number(raw.vatAmount || 0);
-  const vatRate = Number(raw.vatRate || 0);
-  const pointsDiscount = Number(raw.pointsDiscount || 0);
-  const pointsUsed = Number(raw.pointsUsed || 0);
-  // refundAmount / cogs giữ undefined khi thiếu để báo cáo tự suy ra (từ finalAmount / giá vốn từng món)
-  const refundAmount = raw.refundAmount != null ? Number(raw.refundAmount) : undefined;
-  const guestCount = Number(raw.guestCount || 0);
-  const cogs = raw.cogs != null ? Number(raw.cogs) : undefined;
-
-  // Bàn tự tách (2 máy cùng thao tác: "Bàn 01 (2)") → báo cáo ghi nhận vào bàn gốc; giữ tên thật ở splitTableName
-  const rawTableName = String(raw.tableName ?? "");
-  const tableName = baseTableName(rawTableName);
-
-  return {
-    ...raw,
-    tableName,
-    ...(tableName !== rawTableName.trim() ? { splitTableName: rawTableName } : {}),
-    id,
-    storeCode,
-    items,
-    totalAmount,
-    finalAmount,
-    subTotal,
-    totalDiscount,
-    discountAmount,
-    vatAmount,
-    vatRate,
-    pointsDiscount,
-    pointsUsed,
-    refundAmount,
-    guestCount,
-    cogs,
-    orderStaff,
-    cashierName,
-    actionLogs,
-    itemsJson: undefined,
-  };
-}
+export { sanitizeHistoryOrder };
 
 export function DashboardDataProvider({ children }: { children: React.ReactNode }) {
   // Người đang đăng nhập — dùng chốt chặn quyền hủy/xóa hóa đơn (CANCEL_BILL) ở tầng xử lý, ngoài UI và rules
@@ -715,11 +590,21 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
     return true;
   });
   const [historyLoaded, setHistoryLoaded] = useState<boolean>(false);
+  const [authUid, setAuthUid] = useState<string | null>(null);
+  const [allowedStoreCodes, setAllowedStoreCodes] = useState<string[]>([]);
+  const [liveDayKey, setLiveDayKey] = useState<string>(() => businessToday(Date.now(), 0));
+  const [businessDayConfigVersion, setBusinessDayConfigVersion] = useState<number>(0);
 
-  // Xử lý dữ liệu gom từ các chi nhánh được cấp quyền
+  const storeInfoByCodeRef = useRef<Record<string, Record<string, unknown>>>({});
+  const storeDataMapRef = useRef<Record<string, RtdbNode>>({});
+  const billsOrHistorySyncedRef = useRef<Set<string>>(new Set());
+
+  // Xử lý dữ liệu gom từ chi nhánh đang chọn + metadata mọi chi nhánh được cấp quyền
   const processStoreDataMap = useCallback((dataMap: Record<string, RtdbNode>) => {
     const entries = Object.entries(dataMap);
-    if (entries.length === 0) {
+    const metaMap = storeInfoByCodeRef.current;
+    const allCodes = Array.from(new Set([...Object.keys(metaMap), ...Object.keys(dataMap)]));
+    if (allCodes.length === 0) {
       // Fallback default store nếu chưa có dữ liệu chi nhánh và chưa có cache
       setStores((prev) =>
         prev.length > 0
@@ -765,9 +650,9 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
     const logsList: AuditLogItem[] = [];
     const onlineList: OnlineOrderItem[] = [];
 
-    entries.forEach(([code, val]: [string, RtdbNode]) => {
-      if (!val) return;
-      const info = val.storeInfo || val;
+    allCodes.forEach((code) => {
+      const val = dataMap[code];
+      const info = (val?.storeInfo || metaMap[code] || val || {}) as RtdbNode;
       list.push({
         id: code,
         storeCode: code,
@@ -790,6 +675,8 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
         active: info.active ?? true,
         createdAt: info.createdAt || Date.now(),
       });
+
+      if (!val) return;
 
       // Một chi nhánh có dữ liệu lạ KHÔNG được làm hỏng cả danh sách chi nhánh / các chi nhánh khác
       try {
@@ -933,7 +820,10 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
     setRawUsersMap(usersMap);
     setRawTables(branchTablesMap);
 
-    const hasHistoryData = historyList.length > 0 || entries.some(([_, v]) => v?.history || v?.bills);
+    const hasHistoryData =
+      historyList.length > 0 ||
+      entries.some(([, v]) => v?.history !== undefined || v?.bills !== undefined) ||
+      billsOrHistorySyncedRef.current.size > 0;
     const dedupedHistory = deduplicateBills(historyList);
     dedupedHistory.sort((a, b) => {
       const ta = typeof a.timestamp === "number" ? a.timestamp : new Date(a.timestamp || 0).getTime();
@@ -964,12 +854,115 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
     return () => clearTimeout(safetyTimer);
   }, []);
 
-  // 1. Lắng nghe đa chi nhánh theo đúng phân quyền RBAC (stores/$storeCode)
-  // Progressive streaming: Cập nhật ngay từng phần khi từng nút con trả về, không chặn lẫn nhau
+  // 1a. Theo dõi Auth, userIndex/{uid}, đồng bộ storeInfo 1 lần cho mọi chi nhánh được cấp quyền và mốc sang ngày mới
   useEffect(() => {
     let isMounted = true;
-    const storeListeners = new Map<string, () => void>();
-    const storeDataMap: Record<string, RtdbNode> = {};
+    let unsubUserIndex: (() => void) | null = null;
+
+    const loadAllStoreInfos = async (codes: string[]) => {
+      const missing = codes.filter((c) => c && !storeInfoByCodeRef.current[c]);
+      if (missing.length === 0) return;
+      const results = await Promise.all(
+        missing.map(async (code) => {
+          try {
+            const snap = await get(ref(db, `stores/${code}/storeInfo`));
+            return [code, snap.exists() ? (snap.val() as Record<string, unknown>) : { storeName: `POS Trạm (${code})` }] as const;
+          } catch {
+            return [code, { storeName: `POS Trạm (${code})` }] as const;
+          }
+        }),
+      );
+      if (!isMounted) return;
+      let startChanged = false;
+      for (const [code, info] of results) {
+        const prevMin = normalizeBusinessDayStart(storeInfoByCodeRef.current[code]?.businessDayStartMinute);
+        const nextMin = normalizeBusinessDayStart(info?.businessDayStartMinute);
+        if (storeInfoByCodeRef.current[code] && prevMin !== nextMin) startChanged = true;
+        else if (!storeInfoByCodeRef.current[code] && nextMin !== 0) startChanged = true;
+        storeInfoByCodeRef.current[code] = info;
+      }
+      if (startChanged) {
+        setBusinessDayConfigVersion((v) => v + 1);
+      }
+      processStoreDataMap(storeDataMapRef.current);
+    };
+
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      if (!isMounted) return;
+      if (unsubUserIndex) {
+        unsubUserIndex();
+        unsubUserIndex = null;
+      }
+
+      if (!fbUser) {
+        setAuthUid(null);
+        setAllowedStoreCodes([]);
+        storeInfoByCodeRef.current = {};
+        storeDataMapRef.current = {};
+        billsOrHistorySyncedRef.current.clear();
+        processStoreDataMap({});
+        return;
+      }
+
+      setAuthUid(fbUser.uid);
+      const savedStore = typeof window !== "undefined" ? sessionStorage.getItem("tram_current_store") : null;
+      const initialFast = Array.from(
+        new Set([savedStore && savedStore !== "ALL" ? savedStore : "", "TRAM01"].filter(Boolean)),
+      );
+      setAllowedStoreCodes((prev) => (prev.length > 0 ? prev : initialFast));
+      void loadAllStoreInfos(initialFast);
+
+      const userIndexRef = ref(db, `userIndex/${fbUser.uid}`);
+      unsubUserIndex = onValue(
+        userIndexRef,
+        (indexSnap) => {
+          if (!isMounted) return;
+          const userIndexStores = indexSnap.exists() ? Object.keys(indexSnap.val() || {}) : [];
+          const candidateStores = userIndexStores.length > 0 ? userIndexStores : ["TRAM01"];
+          // Giữ lại đúng tập storeInfo của userIndex hiện hành
+          for (const k of Object.keys(storeInfoByCodeRef.current)) {
+            if (!candidateStores.includes(k)) {
+              delete storeInfoByCodeRef.current[k];
+            }
+          }
+          setAllowedStoreCodes(candidateStores);
+          void loadAllStoreInfos(candidateStores);
+        },
+        (error) => {
+          if (!isMounted) return;
+          console.warn("[data-context] Không thể đọc userIndex:", error.message);
+          setAllowedStoreCodes(["TRAM01"]);
+          void loadAllStoreInfos(["TRAM01"]);
+        },
+      );
+    });
+
+    // Tự kiểm tra sang ngày mới mỗi phút để neo lại truy vấn bills/history hôm nay
+    const dayTick = setInterval(() => {
+      if (!isMounted) return;
+      const mins = Object.values(storeInfoByCodeRef.current).map((i) =>
+        normalizeBusinessDayStart(i?.businessDayStartMinute),
+      );
+      const nextKey =
+        mins.length > 0
+          ? Array.from(new Set(mins)).map((m) => `${m}:${businessToday(Date.now(), m)}`).sort().join(",")
+          : businessToday(Date.now(), businessDayStartFor());
+      setLiveDayKey((prev) => (prev === nextKey ? prev : nextKey));
+    }, 60_000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(dayTick);
+      unsubAuth();
+      if (unsubUserIndex) unsubUserIndex();
+    };
+  }, [processStoreDataMap]);
+
+  // 1b. Chỉ lắng nghe realtime CHI NHÁNH ĐANG CHỌN (hoặc toàn bộ khi chọn "ALL"), mọi node thời gian đều bị giới hạn
+  useEffect(() => {
+    let isMounted = true;
+    const storeListeners = new Map<string, { subKey: string; unsub: () => void }>();
+    const storeDataMap = storeDataMapRef.current;
 
     let processScheduled = false;
     function scheduleProcess() {
@@ -982,146 +975,147 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       });
     }
 
-    function updateStoreSubscriptions(storeCodes: string[]) {
-      const uniqueCodes = Array.from(new Set(storeCodes.filter(Boolean)));
-      if (uniqueCodes.length === 0) {
-        uniqueCodes.push("TRAM01");
+    const targetCodes = !authUid
+      ? []
+      : currentStoreCode && currentStoreCode !== "ALL"
+        ? [currentStoreCode]
+        : Array.from(new Set((allowedStoreCodes.length > 0 ? allowedStoreCodes : ["TRAM01"]).filter(Boolean)));
+
+    // Xóa dữ liệu của các chi nhánh không còn nằm trong targetCodes để không rò sang màn đang chọn
+    for (const code of Object.keys(storeDataMap)) {
+      if (!targetCodes.includes(code)) {
+        delete storeDataMap[code];
+        billsOrHistorySyncedRef.current.delete(code);
       }
-
-      // 1. Hủy lắng nghe các store không còn trong danh sách
-      for (const [code, unsub] of storeListeners.entries()) {
-        if (!uniqueCodes.includes(code)) {
-          unsub();
-          storeListeners.delete(code);
-          delete storeDataMap[code];
-        }
-      }
-
-      // 2. Thêm listener cho các store mới.
-      // Dùng progressive streaming: Mỗi node khi nhận dữ liệu sẽ cập nhật ngay vào storeDataMap
-      // và kích hoạt scheduleProcess() mà không phải đợi tất cả các node khác.
-      uniqueCodes.forEach((code) => {
-        if (!storeListeners.has(code)) {
-          const nodes: RtdbNode = storeDataMap[code] || {};
-
-          const publishChild = (child: string, val: unknown) => {
-            if (!isMounted) return;
-            if (val !== undefined && val !== null) {
-              nodes[child] = val;
-            } else {
-              delete nodes[child];
-            }
-            if (Object.keys(nodes).length > 0) {
-              storeDataMap[code] = { ...nodes };
-            } else {
-              delete storeDataMap[code];
-            }
-            scheduleProcess();
-          };
-
-          const unsubs = STORE_CHILD_NODES.map((child) => {
-            // Giới hạn 150 mục MỚI NHẤT THEO THỜI GIAN cho history và audit_logs (tránh tải hàng chục MB ảnh base64).
-            // Phải orderByChild("timestamp"): limitToLast theo khóa lấy nhầm vì app ghi khóa '-O…'/'BILL_…' còn web
-            // ghi 'log_…'/'bill_…' → khóa web luôn xếp sau, thao tác / hóa đơn mới trên app bị bỏ khỏi 150 mục.
-            const queryRef =
-              child === "history" || child === "audit_logs"
-                ? query(ref(db, `stores/${code}/${child}`), orderByChild("timestamp"), limitToLast(150))
-                : ref(db, `stores/${code}/${child}`);
-
-            return onValue(
-              queryRef,
-              (snap) => {
-                publishChild(child, snap.exists() ? snap.val() : null);
-              },
-              (error) => {
-                if (!isMounted) return;
-                console.warn(`[data-context] Không thể đọc stores/${code}/${child}:`, error.message);
-                publishChild(child, null);
-              }
-            );
-          });
-
-          storeListeners.set(code, () => {
-            unsubs.forEach((u) => u());
-          });
-        }
-      });
-      scheduleProcess();
     }
 
-    let unsubUserIndex: (() => void) | null = null;
-
-    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
-      if (!isMounted) return;
-
-      if (unsubUserIndex) {
-        unsubUserIndex();
-        unsubUserIndex = null;
+    // Hủy mọi chi nhánh không nằm trong targetCodes
+    for (const [code, entry] of Array.from(storeListeners.entries())) {
+      if (!targetCodes.includes(code)) {
+        entry.unsub();
+        storeListeners.delete(code);
+        delete storeDataMap[code];
+        billsOrHistorySyncedRef.current.delete(code);
       }
+    }
 
-      if (!fbUser) {
-        for (const unsub of storeListeners.values()) {
-          unsub();
-        }
-        storeListeners.clear();
-        for (const code of Object.keys(storeDataMap)) delete storeDataMap[code];
-        processStoreDataMap({});
-        return;
-      }
-
-      // Khởi tạo ngay chi nhánh mặc định/đã lưu để UI tải lập tức (0ms) không cần đợi userIndex roundtrip
-      const savedStore = typeof window !== "undefined" ? sessionStorage.getItem("tram_current_store") : null;
-      updateStoreSubscriptions(savedStore && savedStore !== "ALL" ? [savedStore, "TRAM01"] : ["TRAM01"]);
-
-      // Đăng nhập: Đọc userIndex/{uid} để lấy danh sách cửa hàng được cấp quyền
-      const userIndexRef = ref(db, `userIndex/${fbUser.uid}`);
-      unsubUserIndex = onValue(
-        userIndexRef,
-        (indexSnap) => {
-          if (!isMounted) return;
-          const userIndexStores = indexSnap.exists() ? Object.keys(indexSnap.val() || {}) : [];
-          const candidateStores = userIndexStores.length > 0 ? userIndexStores : ["TRAM01"];
-          updateStoreSubscriptions(candidateStores);
-          // Chi nhánh được cấp quyền luôn có mặt trong danh sách chọn, kể cả khi dữ liệu còn đang tải (tên thật được cập nhật sau)
-          setStores((prev) => {
-            const have = new Set(prev.map((x) => x.storeCode));
-            const missing = candidateStores.filter((c) => !have.has(c));
-            if (missing.length === 0) return prev;
-            const extra: StoreItem[] = missing.map((c) => ({
-              id: c,
-              storeCode: c,
-              storeName: `POS Trạm (${c})`,
-              address: "",
-              phone: "",
-              bankId: "MB",
-              bankAccount: "",
-              accountName: "",
-              defaultVatRate: 0,
-              allowStackPromotions: true,
-              allowStaffViewShiftDifference: true,
-              active: true,
-            }));
-            return [...prev, ...extra].sort((a, b) => a.storeCode.localeCompare(b.storeCode));
-          });
-        },
-        (error) => {
-          if (!isMounted) return;
-          console.warn("[data-context] Không thể đọc userIndex:", error.message);
-          updateStoreSubscriptions(["TRAM01"]);
-        }
+    const now = Date.now();
+    targetCodes.forEach((code) => {
+      const startMin = normalizeBusinessDayStart(
+        storeInfoByCodeRef.current[code]?.businessDayStartMinute ?? businessDayStartFor(code),
       );
+      const dayStart = businessDayRange(businessToday(now, startMin), startMin).start;
+      const subKey = `${code}:${dayStart}`;
+
+      if (storeListeners.get(code)?.subKey === subKey) return;
+      if (storeListeners.has(code)) {
+        storeListeners.get(code)!.unsub();
+        storeListeners.delete(code);
+      }
+
+      const nodes: RtdbNode = storeDataMap[code] || {};
+      const billsChunks: { ts: unknown; ca: unknown } = { ts: null, ca: null };
+      const historyChunks: { ts: unknown; ca: unknown } = { ts: null, ca: null };
+
+      const publishChild = (child: string, val: unknown) => {
+        if (!isMounted) return;
+        if (val !== undefined && val !== null) {
+          nodes[child] = val;
+        } else {
+          delete nodes[child];
+        }
+        if (Object.keys(nodes).length > 0) {
+          storeDataMap[code] = { ...nodes };
+        } else {
+          delete storeDataMap[code];
+        }
+        scheduleProcess();
+      };
+
+      const unsubs: Array<() => void> = [];
+      for (const child of STORE_CHILD_NODES) {
+        if (child === "bills" || child === "history") {
+          const chunks = child === "bills" ? billsChunks : historyChunks;
+          const baseRef = ref(db, `stores/${code}/${child}`);
+          const onErr = (error: { message: string }) => {
+            if (!isMounted) return;
+            console.warn(`[data-context] Không thể đọc stores/${code}/${child}:`, error.message);
+            billsOrHistorySyncedRef.current.add(code);
+            publishChild(child, mergeRawSnapshots([chunks.ts, chunks.ca]));
+          };
+          unsubs.push(
+            onValue(
+              query(baseRef, orderByChild("timestamp"), startAt(dayStart)),
+              (snap) => {
+                chunks.ts = snap.exists() ? snap.val() : null;
+                billsOrHistorySyncedRef.current.add(code);
+                publishChild(child, mergeRawSnapshots([chunks.ts, chunks.ca]));
+              },
+              onErr,
+            ),
+          );
+          unsubs.push(
+            onValue(
+              query(baseRef, orderByChild("cancelledAt"), startAt(dayStart)),
+              (snap) => {
+                chunks.ca = snap.exists() ? snap.val() : null;
+                billsOrHistorySyncedRef.current.add(code);
+                publishChild(child, mergeRawSnapshots([chunks.ts, chunks.ca]));
+              },
+              onErr,
+            ),
+          );
+          continue;
+        }
+
+        const queryRef =
+          child === "audit_logs"
+            ? query(ref(db, `stores/${code}/${child}`), orderByChild("timestamp"), limitToLast(150))
+            : child === "cash_shifts"
+              ? query(ref(db, `stores/${code}/${child}`), orderByChild("openedAt"), limitToLast(100))
+              : child === "online_orders"
+                ? query(ref(db, `stores/${code}/${child}`), orderByChild("timestamp"), startAt(dayStart - 7 * 86_400_000))
+                : ref(db, `stores/${code}/${child}`);
+
+        unsubs.push(
+          onValue(
+            queryRef,
+            (snap) => {
+              const val = snap.exists() ? snap.val() : null;
+              if (child === "storeInfo" && val && typeof val === "object") {
+                const prevMin = normalizeBusinessDayStart(storeInfoByCodeRef.current[code]?.businessDayStartMinute);
+                const nextMin = normalizeBusinessDayStart((val as Record<string, unknown>).businessDayStartMinute);
+                storeInfoByCodeRef.current[code] = val as Record<string, unknown>;
+                if (prevMin !== nextMin) {
+                  setBusinessDayConfigVersion((v) => v + 1);
+                }
+              }
+              publishChild(child, val);
+            },
+            (error) => {
+              if (!isMounted) return;
+              console.warn(`[data-context] Không thể đọc stores/${code}/${child}:`, error.message);
+              publishChild(child, null);
+            },
+          ),
+        );
+      }
+
+      storeListeners.set(code, {
+        subKey,
+        unsub: () => unsubs.forEach((u) => u()),
+      });
     });
+    scheduleProcess();
 
     return () => {
       isMounted = false;
-      unsubAuth();
-      if (unsubUserIndex) unsubUserIndex();
-      for (const unsub of storeListeners.values()) {
-        unsub();
+      for (const entry of storeListeners.values()) {
+        entry.unsub();
       }
       storeListeners.clear();
     };
-  }, [processStoreDataMap]);
+  }, [authUid, allowedStoreCodes, currentStoreCode, liveDayKey, businessDayConfigVersion, processStoreDataMap]);
 
   // Compute allTables (Flattened from all branches)
   const allTables = useMemo(() => {
@@ -1639,6 +1633,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
 
         applyClosedTableLocally(targetStoreCode, table, clearPayload);
         setAllHistory((prev) => [sanitizeHistoryOrder(historyBill, billId), ...prev]);
+        invalidateRangeBillsCache(targetStoreCode);
 
         // Doanh số vào ca/két đang mở của người thanh toán (không có ca mở thì bỏ qua; không làm hỏng thanh toán)
         if (actingUser?.uid) {
@@ -1790,6 +1785,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
 
         applyClosedTableLocally(targetStoreCode, table, clearPayload);
         setAllHistory((prev) => [sanitizeHistoryOrder(cancelRecord, cancelBillId), ...prev]);
+        invalidateRangeBillsCache(targetStoreCode);
 
         return { success: true, billId: cancelBillId };
       } catch (e) {
@@ -2362,10 +2358,23 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
         return { success: false, error: "Bạn không có quyền hủy hóa đơn (cần quyền CANCEL_BILL — liên hệ Chủ quán)." };
       }
       try {
-        const order = allHistory.find((h) => h.id === orderId);
-        if (!order) return { success: false, error: "Không tìm thấy hóa đơn" };
+        const cachedOrder = allHistory.find((h) => h.id === orderId);
+        const targetStoreCode = storeCode || cachedOrder?.storeCode || resolveWriteStoreCode(currentStoreCode);
+        const basePath = `stores/${targetStoreCode}`;
 
-        const targetStoreCode = storeCode || order.storeCode || resolveWriteStoreCode(currentStoreCode);
+        // Đọc bản ghi trực tiếp từ RTDB trước — hỗ trợ hủy cả hóa đơn ngày cũ không nằm trong live `allHistory`
+        const [historySnap, billSnap] = await Promise.all([
+          get(ref(db, `${basePath}/history/${orderId}`)),
+          get(ref(db, `${basePath}/bills/${orderId}`)),
+        ]);
+        if (!historySnap.exists() && !billSnap.exists()) {
+          return { success: false, error: "Hóa đơn không còn tồn tại trên hệ thống" };
+        }
+        const mergedRaw = {
+          ...(billSnap.exists() ? (billSnap.val() as Record<string, unknown>) : {}),
+          ...(historySnap.exists() ? (historySnap.val() as Record<string, unknown>) : {}),
+        };
+        const order = cachedOrder ?? sanitizeHistoryOrder(mergedRaw, orderId);
         const now = Date.now();
 
         const cancelLog = {
@@ -2401,16 +2410,6 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
           details: `Hủy hóa đơn ${order.billCode || order.orderCode || orderId} bàn ${order.tableName} (${new Intl.NumberFormat("vi-VN").format(order.totalAmount || 0)}đ). Lý do: ${reason}`,
         };
 
-        // Cập nhật history + bills (nếu bản ghi tồn tại) + audit log trong MỘT update() nguyên tử.
-        // Kiểm tra tồn tại trước để không tạo bản ghi "ma" chỉ có vài trường.
-        const basePath = `stores/${targetStoreCode}`;
-        const [historySnap, billSnap] = await Promise.all([
-          get(ref(db, `${basePath}/history/${orderId}`)),
-          get(ref(db, `${basePath}/bills/${orderId}`)),
-        ]);
-        if (!historySnap.exists() && !billSnap.exists()) {
-          return { success: false, error: "Hóa đơn không còn tồn tại trên hệ thống" };
-        }
         const updates: Record<string, unknown> = {
           [`${basePath}/audit_logs/${logId}`]: auditPayload,
         };
@@ -2424,10 +2423,11 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
         const wasPaid = String((raw?.status as string | undefined) ?? order.status ?? "PAID").toUpperCase() === "PAID";
         await update(ref(db), updates);
 
-        // Optimistic update
+        // Optimistic update + làm mới cache khoảng ngày
         setAllHistory((prev) =>
           prev.map((h) => (h.id === orderId ? { ...h, ...patch } : h))
         );
+        invalidateRangeBillsCache(targetStoreCode);
 
         // Trừ tiền ở CA ĐÃ THU TIỀN hóa đơn (kể cả Chủ / Quản lý hủy hộ) — ghi kết quả vào nhật ký thao tác
         if (wasPaid && actingUser?.uid) {
@@ -2485,8 +2485,9 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
           [`stores/${targetStoreCode}/audit_logs/${logId}`]: auditPayload,
         });
 
-        // Optimistic update
+        // Optimistic update + làm mới cache khoảng ngày
         setAllHistory((prev) => prev.filter((h) => h.id !== orderId));
+        invalidateRangeBillsCache(targetStoreCode);
 
         if (wasPaid && raw && actingUser?.uid) {
           const note = await reverseShiftForBill(db, targetStoreCode, raw as never, { uid: actingUser.uid, username: actingUser.username });
@@ -2502,6 +2503,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
   );
 
   const refreshAll = useCallback(() => {
+    invalidateRangeBillsCache();
     setLoading(true);
     setTimeout(() => setLoading(false), 400);
   }, []);

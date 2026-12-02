@@ -19,6 +19,9 @@ import {
 } from "@/lib/export";
 import { useDashboardData, TableItem } from "@/lib/data-context";
 import { tablePayableTotal } from "@/lib/order-math";
+import { businessDayStartFor } from "@/lib/business-day";
+import { inReportRange } from "@/lib/staff-sales-report";
+import { presetToYmdRange, useRangeBills } from "@/lib/use-bills-range";
 
 /** Tiền bàn đang phục vụ SAU khuyến mãi (giảm giá món + khuyến mãi / giảm đơn đang áp) */
 function getTableServingTotal(t: TableItem): number {
@@ -46,9 +49,42 @@ const CustomTooltip = ({ active, payload, label }: ChartTooltipProps) => {
 
 export default function RevenuePage() {
   const { stores, currentStoreCode, setCurrentStoreCode, historyData, historyLoaded, tables } = useDashboardData();
-  const loading = !historyLoaded && historyData.length === 0;
 
   const [period, setPeriod] = useState<PeriodType>("DAY");
+  const [dateRange, setDateRange] = useState<"TODAY" | "7DAYS" | "THIS_MONTH" | "LAST_MONTH" | "ALL" | "CUSTOM">("THIS_MONTH");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+
+  const queryRange = useMemo(
+    () =>
+      presetToYmdRange(dateRange, Date.now(), businessDayStartFor(currentStoreCode), {
+        customStart,
+        customEnd,
+        sevenDaysLookback: 6,
+      }),
+    [dateRange, customStart, customEnd, currentStoreCode]
+  );
+
+  const { bills: rangeBills, loading: billsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: queryRange.toYmd,
+    allTime: queryRange.allTime,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
+  const loading = billsLoading;
+
+  const handleSelectPeriod = (nextPeriod: PeriodType) => {
+    setPeriod(nextPeriod);
+    if (
+      (nextPeriod === "MONTH" || nextPeriod === "YEAR") &&
+      (dateRange === "TODAY" || dateRange === "7DAYS" || dateRange === "THIS_MONTH")
+    ) {
+      setDateRange("ALL");
+    }
+  };
 
   // Current store metadata
   const currentStore = useMemo(() => {
@@ -56,11 +92,16 @@ export default function RevenuePage() {
     return stores.find((s) => s.storeCode === currentStoreCode) || stores[0];
   }, [stores, currentStoreCode]);
 
-  // Filter bills by store
+  // Filter bills by store + khoảng ngày đang chọn
   const storeBills = useMemo(() => {
-    if (currentStoreCode === "ALL") return historyData;
-    return historyData.filter((b) => !b.storeCode || b.storeCode === currentStoreCode);
-  }, [historyData, currentStoreCode]);
+    const byStore =
+      currentStoreCode === "ALL"
+        ? rangeBills
+        : rangeBills.filter((b) => !b.storeCode || b.storeCode === currentStoreCode);
+    if (dateRange === "ALL" || !queryRange.fromYmd || !queryRange.toYmd) return byStore;
+    const reportRange = { from: queryRange.fromYmd, to: queryRange.toYmd };
+    return byStore.filter((b) => inReportRange(b, reportRange));
+  }, [rangeBills, currentStoreCode, dateRange, queryRange.fromYmd, queryRange.toYmd]);
 
   // Calculate Revenue by Period using pure function
   const periodItems = useMemo<PeriodRevenueItem[]>(() => {
@@ -232,16 +273,59 @@ export default function RevenuePage() {
       {/* Period Selector Card */}
       <div className="card" style={{ padding: "16px 20px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px" }}>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
             {periodOptions.map((opt) => (
               <button
                 key={opt.key}
                 className={`tab-btn ${period === opt.key ? "active" : ""}`}
-                onClick={() => setPeriod(opt.key)}
+                onClick={() => handleSelectPeriod(opt.key)}
               >
                 {opt.label}
               </button>
             ))}
+
+            <select
+              aria-label="Khoảng thời gian"
+              value={dateRange}
+              onChange={(e) => setDateRange(e.target.value as typeof dateRange)}
+              style={{
+                padding: "7px 12px",
+                borderRadius: "8px",
+                border: "1px solid var(--border)",
+                background: "var(--bg)",
+                color: "var(--text)",
+                fontSize: "13px",
+                fontWeight: "600",
+                cursor: "pointer",
+              }}
+            >
+              <option value="TODAY">Hôm nay</option>
+              <option value="7DAYS">7 ngày qua</option>
+              <option value="THIS_MONTH">Tháng này</option>
+              <option value="LAST_MONTH">Tháng trước</option>
+              <option value="ALL">Tất cả thời gian</option>
+              <option value="CUSTOM">Tùy chọn ngày</option>
+            </select>
+
+            {dateRange === "CUSTOM" && (
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <input
+                  type="date"
+                  aria-label="Từ ngày"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  style={{ padding: "6px 10px", borderRadius: "8px", border: "1px solid var(--border)", fontSize: "12px" }}
+                />
+                <span style={{ fontSize: "12px", color: "var(--subtext)" }}>→</span>
+                <input
+                  type="date"
+                  aria-label="Đến ngày"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  style={{ padding: "6px 10px", borderRadius: "8px", border: "1px solid var(--border)", fontSize: "12px" }}
+                />
+              </div>
+            )}
           </div>
 
           <div style={{ fontSize: "13px", color: "var(--subtext)", fontWeight: "600" }}>

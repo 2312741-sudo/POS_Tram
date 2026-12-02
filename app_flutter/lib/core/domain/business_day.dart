@@ -11,8 +11,29 @@ class BusinessDay {
 
   static const int maxStartMinute = 12 * 60;
 
+  static int _startMinutes = 0;
+  static final Set<void Function(int)> _listeners = <void Function(int)>{};
+
   /// Giờ bắt đầu ngày của cửa hàng đang dùng (phút từ 0h). Được nạp khi tải thông tin cửa hàng.
-  static int startMinutes = 0;
+  static int get startMinutes => _startMinutes;
+  static set startMinutes(int value) {
+    final normalized = normalize(value);
+    if (normalized == _startMinutes) return;
+    _startMinutes = normalized;
+    for (final fn in _listeners.toList()) {
+      try {
+        fn(_startMinutes);
+      } catch (_) {}
+    }
+  }
+
+  static void addStartMinutesListener(void Function(int) listener) {
+    _listeners.add(listener);
+  }
+
+  static void removeStartMinutesListener(void Function(int) listener) {
+    _listeners.remove(listener);
+  }
 
   /// Chuẩn hóa về số nguyên phút trong [0, 720] (sai/thiếu → 0)
   static int normalize(Object? v) {

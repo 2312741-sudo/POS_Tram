@@ -30,22 +30,44 @@ class AnalyticsTab extends StatefulWidget {
 class _AnalyticsTabState extends State<AnalyticsTab> {
   final _fb = FirebaseService();
   List<BillModel> _bills = [];
+  List<BillModel> _livePaidBills = [];
+  List<BillModel> _rangeFetchedPaidBills = [];
   bool _loading = true;
+  bool _rangeLoading = false;
+  int _fetchSeq = 0;
   Timer? _safetyTimer;
   StreamSubscription<List<BillModel>>? _billsSub;
   int _touchedPieIndex = -1;
   String _period = 'THIS_MONTH'; // 'TODAY', 'YESTERDAY', '7DAYS', 'THIS_MONTH', 'LAST_MONTH', 'ALL'
+
+  void _applyActiveBillsFromSource() {
+    if (_period == 'TODAY') {
+      _bills = _livePaidBills;
+      return;
+    }
+    if (_livePaidBills.isEmpty || _period == 'YESTERDAY' || _period == 'LAST_MONTH') {
+      _bills = _rangeFetchedPaidBills;
+      return;
+    }
+    final byId = <String, BillModel>{for (final b in _rangeFetchedPaidBills) b.id: b};
+    for (final b in _livePaidBills) {
+      byId[b.id] = b;
+    }
+    _bills = byId.values.toList();
+  }
 
   @override
   void initState() {
     super.initState();
     _syncFromShared();
     _loadBills();
+    _loadRangeBills();
   }
 
   void _syncFromShared() {
     if (widget.sharedBills != null) {
-      _bills = widget.sharedBills!.where((e) => e.status == 'PAID').toList();
+      _livePaidBills = widget.sharedBills!.where((e) => e.status == 'PAID').toList();
+      _applyActiveBillsFromSource();
       _loading = widget.sharedBillsLoading ?? false;
     }
   }
@@ -56,7 +78,8 @@ class _AnalyticsTabState extends State<AnalyticsTab> {
     if (widget.sharedBills != null &&
         (!identical(oldWidget.sharedBills, widget.sharedBills) ||
             oldWidget.sharedBillsLoading != widget.sharedBillsLoading)) {
-      _bills = widget.sharedBills!.where((e) => e.status == 'PAID').toList();
+      _livePaidBills = widget.sharedBills!.where((e) => e.status == 'PAID').toList();
+      _applyActiveBillsFromSource();
       _loading = widget.sharedBillsLoading ?? false;
     }
     if (oldWidget.sharedBills == null && widget.sharedBills != null) {
@@ -82,17 +105,78 @@ class _AnalyticsTabState extends State<AnalyticsTab> {
       if (mounted && _loading) setState(() => _loading = false);
     });
 
-    _billsSub = _fb.myBillsStream().listen((b) {
+    _billsSub = _fb.myTodayBillsStream().listen((b) {
       _safetyTimer?.cancel();
       if (mounted) {
         setState(() {
-          _bills = b.where((e) => e.status == 'PAID').toList();
+          _livePaidBills = b.where((e) => e.status == 'PAID').toList();
+          _applyActiveBillsFromSource();
           _loading = false;
         });
       }
     }, onError: (_) {
       if (mounted) setState(() => _loading = false);
     });
+  }
+
+  Future<void> _loadRangeBills({bool forceRefresh = false}) async {
+    if (_period == 'TODAY') {
+      _fetchSeq++;
+      setState(() {
+        _rangeLoading = false;
+        _applyActiveBillsFromSource();
+      });
+      return;
+    }
+    final now = BusinessDay.now();
+    final today = DateTime(now.year, now.month, now.day);
+    DateTime? start;
+    DateTime? end;
+    switch (_period) {
+      case 'YESTERDAY':
+        final y = today.subtract(const Duration(days: 1));
+        start = y;
+        end = y;
+        break;
+      case '7DAYS':
+        start = today.subtract(const Duration(days: 7));
+        end = today;
+        break;
+      case 'THIS_MONTH':
+        start = DateTime(now.year, now.month, 1);
+        end = today;
+        break;
+      case 'LAST_MONTH':
+        final lastMonthEnd = DateTime(now.year, now.month, 0);
+        start = DateTime(lastMonthEnd.year, lastMonthEnd.month, 1);
+        end = lastMonthEnd;
+        break;
+      case 'ALL':
+      default:
+        start = null;
+        end = null;
+        break;
+    }
+    final seq = ++_fetchSeq;
+    setState(() => _rangeLoading = true);
+    try {
+      final raw = await _fb.getStoreBills(startDate: start, endDate: end, forceRefresh: forceRefresh);
+      if (!mounted || seq != _fetchSeq) return;
+      setState(() {
+        _rangeFetchedPaidBills =
+            _fb.scopeVisibleBills(raw).where((e) => e.status == 'PAID').toList();
+        _rangeLoading = false;
+        _loading = false;
+        _applyActiveBillsFromSource();
+      });
+    } catch (_) {
+      if (mounted && seq == _fetchSeq) {
+        setState(() {
+          _rangeLoading = false;
+          _loading = false;
+        });
+      }
+    }
   }
 
   List<BillModel> get _filteredBills {
@@ -217,10 +301,9 @@ class _AnalyticsTabState extends State<AnalyticsTab> {
     return RefreshIndicator(
       color: context.tc.primary,
       onRefresh: () async {
+        await _loadRangeBills(forceRefresh: true);
         if (widget.onRefresh != null) {
           await widget.onRefresh!();
-        } else {
-          setState(() {});
         }
       },
       child: ListView(
@@ -261,6 +344,10 @@ class _AnalyticsTabState extends State<AnalyticsTab> {
               ],
             ),
           ),
+          if (_rangeLoading) ...[
+            const SizedBox(height: 8),
+            const LinearProgressIndicator(minHeight: 2),
+          ],
           const SizedBox(height: 16),
 
           // 1. Tỷ Lệ Phương Thức Thanh Toán (PieChart)
@@ -783,7 +870,10 @@ class _AnalyticsTabState extends State<AnalyticsTab> {
   Widget _buildPeriodFilterChip(String label, String value) {
     final active = _period == value;
     return InkWell(
-      onTap: () => setState(() => _period = value),
+      onTap: () {
+        setState(() => _period = value);
+        _loadRangeBills();
+      },
       borderRadius: BorderRadius.circular(16),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

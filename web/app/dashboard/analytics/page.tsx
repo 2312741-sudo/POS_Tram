@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { businessDayStartFor } from "@/lib/business-day";
 import { useDashboardData } from "@/lib/data-context";
+import { presetToYmdRange, useRangeBills } from "@/lib/use-bills-range";
 import { buildToppingLookup, splitLineParts } from "@/lib/topping-split";
 import {
   calculateOverviewReport,
@@ -59,7 +60,6 @@ export default function AnalyticsPage() {
   } = useDashboardData();
   const toppingLookup = useMemo(() => buildToppingLookup(products), [products]);
 
-  const loading = !historyLoaded && historyData.length === 0;
   const [period, setPeriod] = useState<"ALL" | "TODAY" | "YESTERDAY" | "7DAYS" | "THIS_MONTH" | "LAST_MONTH">("THIS_MONTH");
   const [activeTab, setActiveTab] = useState<"OVERVIEW" | "HOURLY" | "STAFF" | "PRODUCTS">("OVERVIEW");
 
@@ -79,6 +79,21 @@ export default function AnalyticsPage() {
     return () => clearInterval(timer);
   }, []);
 
+  const queryRange = useMemo(
+    () => presetToYmdRange(period, nowTs, businessDayStartFor(currentStoreCode), { sevenDaysLookback: 7 }),
+    [period, nowTs, currentStoreCode]
+  );
+  const { bills: rangeBills, loading: billsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: queryRange.toYmd,
+    allTime: queryRange.allTime,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
+  const loading = billsLoading;
+
   // UTC+7 filtering
   const filteredHistory = useMemo(() => {
     // Ngày kinh doanh (Cài đặt cửa hàng): lùi "bây giờ" theo giờ bắt đầu ngày
@@ -86,7 +101,7 @@ export default function AnalyticsPage() {
     const nowBiz = nowTs - cutoffMs;
     const nowParts = toDateParts(getUTC7Date(nowBiz));
 
-    return historyData.filter((h) => {
+    return rangeBills.filter((h) => {
       if (currentStoreCode !== "ALL" && h.storeCode && h.storeCode !== currentStoreCode) {
         return false;
       }
@@ -117,7 +132,7 @@ export default function AnalyticsPage() {
       }
       return true;
     });
-  }, [historyData, currentStoreCode, period, nowTs]);
+  }, [rangeBills, currentStoreCode, period, nowTs]);
 
   // Pure report calculations
   const overviewReport = useMemo(() => {

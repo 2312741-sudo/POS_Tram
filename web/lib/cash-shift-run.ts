@@ -1,7 +1,7 @@
 /**
  * Phần có Firebase của lib/cash-shift.ts: đọc ca của tài khoản, cộng doanh số khi thanh toán trên Web.
  */
-import { equalTo, get, limitToLast, orderByChild, orderByKey, query, ref, runTransaction, type Database } from "firebase/database";
+import { endAt, equalTo, get, limitToLast, orderByChild, orderByKey, query, ref, runTransaction, startAt, type Database } from "firebase/database";
 import { applyShiftDelta, billShiftPortions, findBillShift, findOwnOpenShift, isShiftOpen, paymentKindOf, type ShiftBillLike, type ShiftLike } from "./cash-shift";
 
 /** Ca đang mở của tài khoản tại chi nhánh (đọc theo staffUid — rules đã khai báo .indexOn) */
@@ -78,6 +78,16 @@ export async function reverseShiftForBill(
       const snap = await get(uid && !sid ? query(ref(db, base), orderByChild("staffUid"), equalTo(uid)) : query(ref(db, base), orderByKey(), limitToLast(300)));
       target = findBillShift(bill, toShifts(snap));
       if (!target && uid && !sid) target = findBillShift(bill, toShifts(await get(query(ref(db, base), orderByKey(), limitToLast(300)))));
+      if (!target) {
+        const billObj = bill as unknown as Record<string, unknown>;
+        const billTime = Number(billObj.closedAt || billObj.timestamp || billObj.createdAt || 0);
+        if (Number.isFinite(billTime) && billTime > 0) {
+          const rangeSnap = await get(
+            query(ref(db, base), orderByChild("openedAt"), startAt(billTime - 48 * 3600_000), endAt(billTime + 2 * 3600_000)),
+          );
+          target = findBillShift(bill, toShifts(rangeSnap));
+        }
+      }
     }
   } catch {
     target = null;

@@ -1,7 +1,9 @@
 // lib/features/history/history_screen.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import '../../core/reports/bill_query_window.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/format_utils.dart';
@@ -30,13 +32,53 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String _selectedStatus = 'ALL'; // 'ALL', 'PAID', 'CANCELLED'
 
   List<BillModel> _currentFiltered = [];
-  late final Stream<List<BillModel>> _billsStream;
+  List<BillModel> _liveTodayBills = [];
+  List<BillModel> _dateBills = [];
+  bool _rangeLoading = false;
+  int _fetchSeq = 0;
+  StreamSubscription<List<BillModel>>? _todaySub;
+
+  bool get _isSelectedToday =>
+      BillQueryWindow.isCurrentBusinessDayOnly(_selectedDate, _selectedDate);
 
   @override
   void initState() {
     super.initState();
-    _billsStream = _fb.myBillsStream();
+    _todaySub = _fb.myTodayBillsStream().listen((bills) {
+      if (mounted) {
+        setState(() => _liveTodayBills = bills);
+      }
+    });
     if (_auth.canViewAllBillsHistory) _loadActiveUsernames();
+  }
+
+  @override
+  void dispose() {
+    _todaySub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _selectDate(DateTime picked) async {
+    setState(() => _selectedDate = picked);
+    if (BillQueryWindow.isCurrentBusinessDayOnly(picked, picked)) {
+      _fetchSeq++;
+      setState(() => _rangeLoading = false);
+      return;
+    }
+    final seq = ++_fetchSeq;
+    setState(() => _rangeLoading = true);
+    try {
+      final raw = await _fb.getStoreBills(startDate: picked, endDate: picked);
+      if (!mounted || seq != _fetchSeq) return;
+      setState(() {
+        _dateBills = _fb.scopeVisibleBills(raw);
+        _rangeLoading = false;
+      });
+    } catch (_) {
+      if (mounted && seq == _fetchSeq) {
+        setState(() => _rangeLoading = false);
+      }
+    }
   }
 
   Future<void> _loadActiveUsernames() async {
@@ -109,11 +151,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
         ],
       ),
-      body: StreamBuilder<List<BillModel>>(
-        stream: _billsStream,
-        initialData: const [],
-        builder: (context, snapshot) {
-          final streamBills = snapshot.data ?? [];
+      body: Builder(
+        builder: (context) {
+          final streamBills = _isSelectedToday ? _liveTodayBills : _dateBills;
           // Nhân viên chỉ thấy HĐ của mình; chủ/quản lý (VIEW_ALL_BILLS_HISTORY) thấy hết + lọc theo tài khoản
           final allBills = _fb.scopeVisibleBills(streamBills, filterUsername: _staffFilter);
           final activeUsers = _activeUsernames;
@@ -193,7 +233,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               firstDate: DateTime(2020),
                               lastDate: DateTime(2030),
                             );
-                            if (picked != null) setState(() => _selectedDate = picked);
+                            if (picked != null) _selectDate(picked);
                           },
                         ),
                       ],
@@ -244,22 +284,25 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
               ),
               const Divider(height: 1),
+              if (_rangeLoading) const LinearProgressIndicator(minHeight: 2),
 
               // Bills List
               Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: Text('Không có hóa đơn nào', style: GoogleFonts.beVietnamPro(color: context.tc.textSecondary)),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.all(12),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final bill = filtered[index];
-                          return _buildBillCard(bill);
-                        },
-                      ),
+                child: _rangeLoading && filtered.isEmpty
+                    ? const Center(child: CircularProgressIndicator())
+                    : filtered.isEmpty
+                        ? Center(
+                            child: Text('Không có hóa đơn nào', style: GoogleFonts.beVietnamPro(color: context.tc.textSecondary)),
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.all(12),
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 8),
+                            itemBuilder: (context, index) {
+                              final bill = filtered[index];
+                              return _buildBillCard(bill);
+                            },
+                          ),
               ),
             ],
           );

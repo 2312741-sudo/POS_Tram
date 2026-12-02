@@ -3,6 +3,7 @@ import { Fragment, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { BadgePercent, Calendar, Filter, Users, ChevronDown, ChevronRight, Download, Receipt, Store, Ticket, TrendingUp } from "lucide-react";
 import { useDashboardData } from "@/lib/data-context";
+import { presetToYmdRange, useRangeBills } from "@/lib/use-bills-range";
 import { activeStaffNameSet } from "@/lib/reports-hub";
 import { businessDayStartFor } from "@/lib/business-day";
 import { formatNumber, formatVND, getBusinessBillTimestamp, getUTC7Date } from "@/lib/reports";
@@ -82,14 +83,33 @@ export default function PromotionReportPage() {
     return `Từ ${f(range.start)} đến ${f(Math.min(range.end, new Date().getTime()))}`;
   }, [dateRange, customStart, range]);
 
+  const queryRange = useMemo(
+    () =>
+      presetToYmdRange(dateRange, Date.now(), businessDayStartFor(currentStoreCode), {
+        customStart,
+        customEnd,
+        sevenDaysLookback: 7,
+      }),
+    [dateRange, customStart, customEnd, currentStoreCode]
+  );
+  const { bills: rangeBills, loading: billsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: queryRange.toYmd,
+    allTime: queryRange.allTime,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
+
   const bills = useMemo(
     () =>
-      historyData.filter((b) => {
+      rangeBills.filter((b) => {
         if (currentStoreCode !== "ALL" && b.storeCode && b.storeCode !== currentStoreCode) return false;
         const ts = getBusinessBillTimestamp(b);
         return ts >= range.start && ts <= range.end;
       }),
-    [historyData, currentStoreCode, range]
+    [rangeBills, currentStoreCode, range]
   );
 
   // Danh sách nhân viên có áp dụng khuyến mãi trong kỳ (dựa trên toàn bộ hóa đơn của kỳ, không phụ thuộc bộ lọc nhân viên)
@@ -273,7 +293,7 @@ export default function PromotionReportPage() {
             </tr>
           </thead>
           <tbody>
-            {!historyLoaded && historyData.length === 0 ? (
+            {billsLoading ? (
               <tr>
                 <td colSpan={10} style={{ textAlign: "center", padding: "40px" }}>
                   <div className="spinner" style={{ margin: "0 auto" }} />

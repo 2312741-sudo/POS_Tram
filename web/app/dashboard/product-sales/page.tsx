@@ -2,6 +2,7 @@
 import React, { useState, useMemo } from "react";
 import { businessDayStartFor } from "@/lib/business-day";
 import { useDashboardData, ProductItem } from "@/lib/data-context";
+import { presetToYmdRange, useRangeBills } from "@/lib/use-bills-range";
 import {
   calculateProductReport,
   calculateCategoryReport,
@@ -33,7 +34,7 @@ import {
 } from "lucide-react";
 
 export default function ProductSalesReportPage() {
-  const { stores, currentStoreCode, setCurrentStoreCode, historyData, products, categories } = useDashboardData();
+  const { stores, currentStoreCode, setCurrentStoreCode, historyData, historyLoaded, products, categories } = useDashboardData();
 
   const [activeTab, setActiveTab] = useState<"product" | "category" | "profit">("product");
   const [dateRange, setDateRange] = useState<"TODAY" | "YESTERDAY" | "7DAYS" | "THIS_MONTH" | "LAST_MONTH" | "CUSTOM">("TODAY");
@@ -42,6 +43,25 @@ export default function ProductSalesReportPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [sortBy, setSortBy] = useState<"REV_DESC" | "QTY_DESC" | "NAME_ASC">("REV_DESC");
+
+  const queryRange = useMemo(
+    () =>
+      presetToYmdRange(dateRange, Date.now(), businessDayStartFor(currentStoreCode), {
+        customStart,
+        customEnd,
+        sevenDaysLookback: 7,
+      }),
+    [dateRange, customStart, customEnd, currentStoreCode]
+  );
+  const { bills: rangeBills, loading: billsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: queryRange.toYmd,
+    allTime: queryRange.allTime,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
 
   // Current store info
   const currentStore = useMemo(() => {
@@ -91,7 +111,7 @@ export default function ProductSalesReportPage() {
     const todayMonth = nowUTC7.getUTCMonth();
     const todayDate = nowUTC7.getUTCDate();
 
-    return historyData.filter((b) => {
+    return rangeBills.filter((b) => {
       if (currentStoreCode !== "ALL" && b.storeCode && b.storeCode !== currentStoreCode) return false;
 
       const ts = getBusinessBillTimestamp(b);
@@ -127,7 +147,7 @@ export default function ProductSalesReportPage() {
           return true;
       }
     });
-  }, [historyData, currentStoreCode, dateRange, customStart, customEnd]);
+  }, [rangeBills, currentStoreCode, dateRange, customStart, customEnd]);
 
   // Build products lookup map with costPrice
   const productsMap = useMemo(() => {
@@ -247,6 +267,11 @@ export default function ProductSalesReportPage() {
             <p style={{ fontSize: "13px", color: "var(--subtext)", marginTop: "4px", margin: 0 }}>
               Thống kê sản lượng tiêu thụ, doanh số nhóm hàng và biên lợi nhuận gộp theo giá vốn (COGS)
             </p>
+            {billsLoading && (
+              <p style={{ fontSize: "12px", fontWeight: 600, color: "var(--primary)", marginTop: "4px", marginBottom: 0 }}>
+                Đang tải dữ liệu bán hàng theo khoảng ngày...
+              </p>
+            )}
           </div>
 
           {/* Action buttons & Filters */}

@@ -4,6 +4,8 @@ import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import { businessDayStartFor } from "@/lib/business-day";
 import { useDashboardData, ProductItem } from "@/lib/data-context";
+import { useAuth } from "@/lib/auth";
+import { presetToYmdRange, useRangeBills, useRangeShifts } from "@/lib/use-bills-range";
 import { activeStaffNameSet } from "@/lib/reports-hub";
 import {
   generateEndOfDayZReport,
@@ -28,13 +30,43 @@ import {
 } from "lucide-react";
 
 export default function EndOfDayReportPage() {
-  const { stores, currentStoreCode, setCurrentStoreCode, historyData, tables, usersList, cashShifts, products } = useDashboardData();
+  const { user } = useAuth();
+  const { stores, currentStoreCode, setCurrentStoreCode, historyData, historyLoaded, tables, usersList, cashShifts, products } = useDashboardData();
 
   const [activeTab, setActiveTab] = useState<"tonghop" | "thuchi" | "hanghoa" | "phongban">("tonghop");
   const [dateRange, setDateRange] = useState<"TODAY" | "YESTERDAY" | "7DAYS" | "THIS_MONTH" | "LAST_MONTH" | "CUSTOM">("TODAY");
   const [customStart, setCustomStart] = useState<string>("");
   const [customEnd, setCustomEnd] = useState<string>("");
   const [showServingModal, setShowServingModal] = useState<boolean>(false);
+
+  const queryRange = useMemo(
+    () =>
+      presetToYmdRange(dateRange, Date.now(), businessDayStartFor(currentStoreCode), {
+        customStart,
+        customEnd,
+        sevenDaysLookback: 7,
+      }),
+    [dateRange, customStart, customEnd, currentStoreCode]
+  );
+  const { bills: rangeBills, loading: billsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: queryRange.toYmd,
+    allTime: queryRange.allTime,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
+  const { shifts: rangeShifts, loading: shiftsLoading } = useRangeShifts({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: queryRange.toYmd,
+    allTime: queryRange.allTime,
+    liveShifts: cashShifts,
+    actingUser: user,
+  });
+  const rangeLoading = billsLoading || shiftsLoading;
 
   // Tab Hàng hoá states
   const [productSection, setProductSection] = useState<"SERVING" | "SOLD">("SERVING");
@@ -85,7 +117,7 @@ export default function EndOfDayReportPage() {
     const todayMonth = nowUTC7.getUTCMonth();
     const todayDate = nowUTC7.getUTCDate();
 
-    return historyData.filter((b) => {
+    return rangeBills.filter((b) => {
       if (currentStoreCode !== "ALL" && b.storeCode && b.storeCode !== currentStoreCode) {
         return false;
       }
@@ -123,17 +155,17 @@ export default function EndOfDayReportPage() {
           return true;
       }
     });
-  }, [historyData, currentStoreCode, dateRange, customStart, customEnd]);
+  }, [rangeBills, currentStoreCode, dateRange, customStart, customEnd]);
 
   // Filter shifts by store and date
   const filteredShifts = useMemo(() => {
-    return cashShifts.filter((s) => {
+    return rangeShifts.filter((s) => {
       if (currentStoreCode !== "ALL" && s.storeCode && s.storeCode !== currentStoreCode) {
         return false;
       }
       return true;
     });
-  }, [cashShifts, currentStoreCode]);
+  }, [rangeShifts, currentStoreCode]);
 
   // Products lookup map
   const productsMap = useMemo(() => {
@@ -593,6 +625,11 @@ export default function EndOfDayReportPage() {
         </div>
 
         {/* 4 Tabs Bar */}
+        {rangeLoading && (
+          <div style={{ marginTop: "10px", fontSize: "12px", fontWeight: 600, color: "var(--primary)" }}>
+            Đang tải dữ liệu báo cáo theo khoảng ngày đã chọn...
+          </div>
+        )}
         <div style={{ display: "flex", gap: "8px", marginTop: "20px", borderBottom: "1px solid var(--border)", paddingBottom: "1px" }}>
           {[
             { id: "tonghop", label: "Tổng hợp" },

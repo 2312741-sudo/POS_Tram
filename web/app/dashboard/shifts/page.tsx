@@ -3,6 +3,8 @@ import React, { useState, useMemo } from "react";
 import { format } from "date-fns";
 import { useDashboardData } from "@/lib/data-context";
 import { hasPermission, useAuth } from "@/lib/auth";
+import { addDaysYmd } from "@/lib/bill-range";
+import { presetToYmdRange, useRangeBills, useRangeShifts } from "@/lib/use-bills-range";
 import { listShiftOwners } from "@/lib/shift-scope";
 import { businessDayStartFor } from "@/lib/business-day";
 import { nowMs } from "@/lib/kitchen";
@@ -49,6 +51,7 @@ function ShiftsContent() {
     setCurrentStoreCode,
     cashShifts,
     historyData,
+    historyLoaded,
   } = useDashboardData();
   const { user } = useAuth();
   // Ca của tài khoản khác cần VIEW_ALL_SHIFTS; phiếu bàn giao cần VIEW_SHIFT_HANDOVER (chặn ở ShiftsPage)
@@ -61,6 +64,36 @@ function ShiftsContent() {
   const [filterDate, setFilterDate] = useState("");
   const [selectedShift, setSelectedShift] = useState<CashShiftAuditItem | null>(null);
 
+  const queryRange = useMemo(
+    () =>
+      presetToYmdRange(datePreset, nowMs(), businessDayStartFor(currentStoreCode), {
+        customStart: filterDate,
+        customEnd: filterDate,
+        sevenDaysLookback: 7,
+      }),
+    [datePreset, filterDate, currentStoreCode]
+  );
+  const { shifts: rangeShifts, loading: shiftsLoading } = useRangeShifts({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: queryRange.toYmd,
+    allTime: queryRange.allTime,
+    liveShifts: cashShifts,
+    actingUser: user,
+  });
+  const billsEndYmd = queryRange.toYmd ? addDaysYmd(queryRange.toYmd, 1) : undefined;
+  const { bills: rangeBills, loading: billsLoading } = useRangeBills({
+    currentStoreCode,
+    stores,
+    fromYmd: queryRange.fromYmd,
+    toYmd: billsEndYmd,
+    allTime: queryRange.allTime,
+    liveBills: historyData,
+    liveLoaded: historyLoaded,
+  });
+  const rangeLoading = shiftsLoading || billsLoading;
+
   const targetStore = useMemo(() => {
     if (currentStoreCode === "ALL") return stores[0];
     return stores.find((s) => s.storeCode === currentStoreCode) || stores[0];
@@ -68,8 +101,8 @@ function ShiftsContent() {
 
   // Run pure calculation function to audit cash shifts
   const auditedShifts = useMemo(() => {
-    return calculateCashShiftReport(cashShifts, historyData);
-  }, [cashShifts, historyData]);
+    return calculateCashShiftReport(rangeShifts, rangeBills);
+  }, [rangeShifts, rangeBills]);
 
   const filteredShifts = useMemo(() => {
     const cutoffMs = businessDayStartFor(currentStoreCode) * 60_000;
@@ -189,13 +222,13 @@ function ShiftsContent() {
   const selectedShiftBills = useMemo(() => {
     if (!selectedShift) return [];
     const sId = selectedShift.shiftId || (selectedShift as { id?: string }).id || "";
-    return historyData.filter((b) => {
+    return rangeBills.filter((b) => {
       if (b.shiftId && sId) return b.shiftId === sId;
       const bTime = getBillTimestamp(b);
       const closeT = selectedShift.closedAt ? Number(selectedShift.closedAt) : Infinity;
       return selectedShift.openedAt <= bTime && bTime <= closeT;
     });
-  }, [selectedShift, historyData]);
+  }, [selectedShift, rangeBills]);
 
   const shiftPromoStats = useMemo(() => {
     const paidBills = selectedShiftBills.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
@@ -287,6 +320,11 @@ function ShiftsContent() {
             <p style={{ fontSize: "13px", color: "var(--subtext)", marginTop: "4px", margin: 0 }}>
               Quản lý các phiên giao két của nhân viên, đối soát chênh lệch kiểm đếm và in phiếu bàn giao ca
             </p>
+            {rangeLoading && (
+              <p style={{ fontSize: "12px", fontWeight: 600, color: "var(--primary)", marginTop: "4px", marginBottom: 0 }}>
+                Đang tải dữ liệu ca két theo khoảng ngày...
+              </p>
+            )}
           </div>
 
           {/* Store Switcher */}
