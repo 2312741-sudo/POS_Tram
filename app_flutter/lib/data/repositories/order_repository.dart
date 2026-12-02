@@ -21,6 +21,7 @@ import '../../core/services/auth_service.dart';
 import '../../core/permissions/app_permissions.dart';
 import 'seed_data.dart';
 import 'today_bills_store.dart';
+import '../../core/reports/bill_query_window.dart';
 
 class OrderRepository {
   final DatabaseReference Function() _getRoot;
@@ -381,8 +382,7 @@ class OrderRepository {
     });
   }
 
-  /// Thời gian chờ tối thiểu sau khi đóng đơn trước khi xóa node bàn tách tự động trên RTDB,
-  /// đủ để chặn mọi giao dịch ghi muộn từ máy khác nhưng không làm node phình tích lũy.
+  /// Giữ lại để tương thích (không còn dùng cho bàn đã thanh toán — xem [shouldRemoveInactiveSplitTable]).
   static const int splitTableClosedGraceMs = 10 * 60 * 1000;
 
   final Map<String, int> _splitTableFirstEmptyAt = <String, int>{};
@@ -404,11 +404,17 @@ class OrderRepository {
   }
 
   /// Kiểm tra thuần khiết xem một node bàn tách tự động đã an toàn để xóa khỏi Firebase chưa.
+  ///
+  /// Bàn tách ĐÃ THANH TOÁN (có `closedBillId`) giữ dấu "đã đóng đơn" để chặn ghi muộn từ máy mất mạng làm đơn đã
+  /// thanh toán hiện lại trên bàn. Vì vậy chỉ xóa khi đã đóng đơn TRƯỚC giờ bắt đầu NGÀY KINH DOANH hôm nay (máy mất
+  /// mạng qua cả ngày gần như không có), không xóa sau vài phút. Bàn tách chưa từng có hóa đơn: dọn ngay như trước.
+  /// [graceMs], [firstSeenEmptyAtMs]: giữ tham số cho tương thích, không còn dùng cho bàn đã thanh toán.
   static bool shouldRemoveInactiveSplitTable(
     TableModel table, {
     int? nowMs,
     int graceMs = splitTableClosedGraceMs,
     int? firstSeenEmptyAtMs,
+    int? businessDayStartMinutes,
   }) {
     if (!table.isAutoSplit ||
         table.inUse ||
@@ -422,21 +428,15 @@ class OrderRepository {
       return true;
     }
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final todayBiz = BillQueryWindow.currentBusinessDate(nowMs: now, businessDayStartMinutes: businessDayStartMinutes);
+    final todayStartMs = BillQueryWindow.startOfBusinessDateMs(todayBiz, businessDayStartMinutes: businessDayStartMinutes);
     final closedAt = table.closedAt;
     if (closedAt != null && closedAt > 0) {
-      return (now - closedAt) >= graceMs;
+      return closedAt < todayStartMs;
     }
-    // Dữ liệu cũ trước khi có closedAt: nếu mã đơn từ ngày trước hôm nay thì dọn ngay.
-    final nowDt = DateTime.fromMillisecondsSinceEpoch(now);
-    final todayStart = DateTime(nowDt.year, nowDt.month, nowDt.day);
+    // Dữ liệu cũ trước khi có closedAt: mã đơn thuộc ngày trước ngày kinh doanh hôm nay thì dọn.
     final billDate = _parseBillIdDate(closedId);
-    if (billDate != null && billDate.isBefore(todayStart)) {
-      return true;
-    }
-    if (firstSeenEmptyAtMs != null && firstSeenEmptyAtMs > 0) {
-      return (now - firstSeenEmptyAtMs) >= graceMs;
-    }
-    return false;
+    return billDate != null && billDate.isBefore(todayBiz);
   }
 
   void _tryRemoveInactiveSplitTable(TableModel table) {

@@ -8,7 +8,6 @@ import {
   getBillTimestamp,
   type HistoryOrder,
 } from "./reports";
-import { businessToday } from "./staff-sales-report";
 
 export interface DailySalesSummary {
   ymd: string;
@@ -292,12 +291,14 @@ export function clearDailySalesCacheForTests(): void {
   invalidateDailySalesCache();
 }
 
+let clearedPersistedDailySales = false;
+
 export async function fetchDailySalesRange(
   db: Database,
   stores: StoreRangeDescriptor[],
   fromYmd: string,
   toYmd: string,
-  opts?: { forceRefresh?: boolean; nowMs?: number },
+  opts?: { forceRefresh?: boolean; /** không còn dùng (giữ tương thích) */ nowMs?: number },
 ): Promise<DailySalesSummary[]> {
   const yms = enumerateYmdRange(fromYmd, toYmd);
   if (yms.length === 0) return [];
@@ -310,24 +311,21 @@ export async function fetchDailySalesRange(
   }
   if (uniqueStores.size === 0) return [];
 
-  const nowMs = opts?.nowMs ?? Date.now();
+  // Dọn số đã lưu trong trình duyệt từ bản trước (một lần mỗi phiên)
+  if (!clearedPersistedDailySales) {
+    clearedPersistedDailySales = true;
+    invalidateDailySalesCache();
+  }
   const perStoreMaps = await Promise.all(
     Array.from(uniqueStores.values()).map(async (st) => {
       const startMin = normalizeBusinessDayStart(
         st.businessDayStartMinute ?? businessDayStartFor(st.storeCode),
       );
-      const todayYmd = businessToday(nowMs, startMin);
-      const cached = opts?.forceRefresh ? {} : loadDailySalesStoreCache(st.storeCode, startMin);
-
+      // KHÔNG dùng tổng doanh số ngày cũ lưu lâu dài trong trình duyệt: hóa đơn ngày cũ bị hủy / sửa ở máy khác
+      // (app POS, trình duyệt khác) hay đồng bộ trễ không làm mới được số đã lưu → target / so sánh tháng sai.
+      // Luôn tính lại từ hóa đơn (fetchStoreBillsInRange đã có bộ đệm ngắn trong phiên).
       const storeMap = new Map<string, DailySalesSummary>();
-      const missing: string[] = [];
-      for (const ymd of yms) {
-        if (ymd < todayYmd && cached[ymd]) {
-          storeMap.set(ymd, cached[ymd]);
-        } else {
-          missing.push(ymd);
-        }
-      }
+      const missing: string[] = [...yms];
 
       if (missing.length > 0) {
         const bills = await fetchStoreBillsInRange(
@@ -340,13 +338,9 @@ export async function fetchDailySalesRange(
           { forceRefresh: opts?.forceRefresh },
         );
         const summarized = summarizeDailySales(bills, startMin);
-        const toCache: Record<string, DailySalesSummary> = {};
         for (const ymd of missing) {
-          const item = summarized.get(ymd) ?? emptyDailySalesSummary(ymd, startMin);
-          storeMap.set(ymd, item);
-          if (ymd < todayYmd) toCache[ymd] = item;
+          storeMap.set(ymd, summarized.get(ymd) ?? emptyDailySalesSummary(ymd, startMin));
         }
-        saveDailySalesStoreCache(st.storeCode, startMin, toCache, todayYmd);
       }
 
       return storeMap;

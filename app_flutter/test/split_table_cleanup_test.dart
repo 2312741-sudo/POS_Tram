@@ -67,55 +67,42 @@ void main() {
       expect(OrderRepository.shouldRemoveInactiveSplitTable(t, nowMs: now), isTrue);
     });
 
-    test('respects 10-minute grace window when closedBillId and closedAt are present', () {
-      final closedAt = now - graceMs + 1000;
-      final t = TableModel(
-        name: 'Bàn 01 (2)',
-        zone: 'Khu A',
-        isSplitTable: true,
-        closedBillId: 'HD-261203-142000',
-        closedAt: closedAt,
-      );
-      expect(OrderRepository.shouldRemoveInactiveSplitTable(t, nowMs: now), isFalse);
-      expect(
-        OrderRepository.shouldRemoveInactiveSplitTable(t, nowMs: closedAt + graceMs),
-        isTrue,
-      );
-    });
+    // Ngày kinh doanh bắt đầu 04:00 (giờ VN). now = 03/12 14:30 → ngày kinh doanh 03/12 bắt đầu 03/12 04:00.
+    final bizStart = DateTime(2026, 12, 3, 4, 0).millisecondsSinceEpoch;
 
-    test('removes legacy split table without closedAt when closedBillId date is before today', () {
+    test('bàn tách đã thanh toán HÔM NAY: không xóa (giữ dấu đã đóng đơn chặn ghi muộn), kể cả sau 10 phút / vài giờ', () {
       final t = TableModel(
         name: 'Bàn 01 (2)',
         zone: 'Khu A',
         isSplitTable: true,
-        closedBillId: 'HD-261202-213000',
+        closedBillId: 'HD-261203-090000',
+        closedAt: bizStart + 60 * 1000,
       );
-      expect(OrderRepository.shouldRemoveInactiveSplitTable(t, nowMs: now), isTrue);
-    });
-
-    test('same-day legacy split table without closedAt waits for firstSeenEmptyAtMs >= graceMs', () {
-      final t = TableModel(
-        name: 'Bàn 01 (2)',
-        zone: 'Khu A',
-        isSplitTable: true,
-        closedBillId: 'HD-261203-140000',
-      );
-      expect(OrderRepository.shouldRemoveInactiveSplitTable(t, nowMs: now), isFalse);
+      expect(OrderRepository.shouldRemoveInactiveSplitTable(t, nowMs: now, businessDayStartMinutes: 240), isFalse);
       expect(
-        OrderRepository.shouldRemoveInactiveSplitTable(
-          t,
-          nowMs: now,
-          firstSeenEmptyAtMs: now - graceMs + 1000,
-        ),
+        OrderRepository.shouldRemoveInactiveSplitTable(t, nowMs: now, businessDayStartMinutes: 240, firstSeenEmptyAtMs: now - 6 * graceMs),
         isFalse,
       );
+    });
+
+    test('bàn tách đã thanh toán trước giờ bắt đầu ngày kinh doanh hôm nay: xóa', () {
+      final t = TableModel(
+        name: 'Bàn 01 (2)',
+        zone: 'Khu A',
+        isSplitTable: true,
+        closedBillId: 'HD-261203-023000',
+        closedAt: bizStart - 60 * 1000, // 03:59 — vẫn thuộc ngày kinh doanh 02/12
+      );
+      expect(OrderRepository.shouldRemoveInactiveSplitTable(t, nowMs: now, businessDayStartMinutes: 240), isTrue);
+    });
+
+    test('dữ liệu cũ không có closedAt: mã đơn ngày trước → xóa; cùng ngày → không xóa', () {
+      final old = TableModel(name: 'Bàn 01 (2)', zone: 'Khu A', isSplitTable: true, closedBillId: 'HD-261202-213000');
+      expect(OrderRepository.shouldRemoveInactiveSplitTable(old, nowMs: now, businessDayStartMinutes: 240), isTrue);
+      final today = TableModel(name: 'Bàn 01 (2)', zone: 'Khu A', isSplitTable: true, closedBillId: 'HD-261203-140000');
       expect(
-        OrderRepository.shouldRemoveInactiveSplitTable(
-          t,
-          nowMs: now,
-          firstSeenEmptyAtMs: now - graceMs,
-        ),
-        isTrue,
+        OrderRepository.shouldRemoveInactiveSplitTable(today, nowMs: now, businessDayStartMinutes: 240, firstSeenEmptyAtMs: now - 6 * graceMs),
+        isFalse,
       );
     });
   });

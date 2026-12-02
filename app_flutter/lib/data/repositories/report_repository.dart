@@ -1247,6 +1247,8 @@ class ReportRepository {
   /// Lấy tổng doanh số theo từng ngày kinh doanh trong khoảng `[startDate, endDate]`.
   /// Ngày đã qua được đọc/lưu từ bộ nhớ đệm cục bộ trên máy (`DailySalesLocalCache`) để so sánh tháng / target nhanh,
   /// không cần Cloud Function ghi dữ liệu.
+  static bool _clearedPersistedDailySales = false;
+
   Future<List<DailySalesSummary>> getDailySalesRange({
     String? storeCode,
     required DateTime startDate,
@@ -1256,26 +1258,19 @@ class ReportRepository {
   }) async {
     final code = _resolveStoreCode(storeCode);
     final offsetMin = await _resolveBusinessDayStartMinutes(code);
-    final todayYmd = ReportDateUtils.formatYmd(
-      BillQueryWindow.currentBusinessDate(businessDayStartMinutes: offsetMin),
-    );
     final yms = DailySalesAggregator.enumerateYmdRange(startDate, endDate);
     if (yms.isEmpty) return const <DailySalesSummary>[];
 
-    final canUseSharedCache = shiftIdentity.canViewAllBills;
-    final cached = (!forceRefresh && canUseSharedCache)
-        ? await DailySalesLocalCache.loadStoreCache(code, offsetMin)
-        : const <String, DailySalesSummary>{};
+    // KHÔNG dùng tổng doanh số ngày cũ lưu lâu dài trên máy: hóa đơn ngày cũ bị hủy / sửa ở MÁY KHÁC (hoặc web), hay
+    // đồng bộ trễ do mất mạng, không làm mới được số đã lưu → target / so sánh tháng sai mà không ai biết.
+    // Luôn tính lại từ hóa đơn (getStoreBills đã có bộ đệm 5 phút trong phiên cho khoảng ngày đã qua).
+    if (!_clearedPersistedDailySales) {
+      _clearedPersistedDailySales = true;
+      unawaited(DailySalesLocalCache.clearAll()); // dọn số đã lưu từ bản trước
+    }
 
     final resultByYmd = <String, DailySalesSummary>{};
-    final missing = <String>[];
-    for (final d in yms) {
-      if (d.compareTo(todayYmd) < 0 && cached.containsKey(d)) {
-        resultByYmd[d] = cached[d]!;
-      } else {
-        missing.add(d);
-      }
-    }
+    final missing = <String>[...yms];
 
     if (missing.isNotEmpty) {
       final minMissing = DateTime.parse(missing.first);
@@ -1291,21 +1286,8 @@ class ReportRepository {
         scopedBills,
         businessDayStartMinute: offsetMin,
       );
-      final toPersist = <String, DailySalesSummary>{};
       for (final d in missing) {
-        final summary = summarized[d] ?? DailySalesSummary.empty(d, businessDayStartMinute: offsetMin);
-        resultByYmd[d] = summary;
-        if (canUseSharedCache && d.compareTo(todayYmd) < 0) {
-          toPersist[d] = summary;
-        }
-      }
-      if (canUseSharedCache && toPersist.isNotEmpty) {
-        unawaited(DailySalesLocalCache.savePastDays(
-          storeCode: code,
-          businessDayStartMinute: offsetMin,
-          entries: toPersist,
-          todayYmd: todayYmd,
-        ));
+        resultByYmd[d] = summarized[d] ?? DailySalesSummary.empty(d, businessDayStartMinute: offsetMin);
       }
     }
 
