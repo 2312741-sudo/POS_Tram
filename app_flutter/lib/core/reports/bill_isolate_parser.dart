@@ -44,14 +44,10 @@ Future<List<BillModel>> parseBillsOffMainThread(
   if (total == 0) return <BillModel>[];
   final offsetMin = businessDayStartMinutes ?? BusinessDay.startMinutes;
 
+  // Không đổi tạm BusinessDay.startMinutes trên luồng chính: mergeAndParseBills không dùng nó (ngày kinh doanh tính
+  // lúc đọc qua getter businessTimeMs), còn đổi tạm sẽ kích hoạt listener → luồng hóa đơn hôm nay ngắt / nối lại.
   if (total <= kBillIsolateParseThreshold) {
-    final prev = BusinessDay.startMinutes;
-    try {
-      if (offsetMin != prev) BusinessDay.startMinutes = offsetMin;
-      return ReportCalculator.mergeAndParseBills(rawBills, rawHistory);
-    } finally {
-      if (BusinessDay.startMinutes != prev) BusinessDay.startMinutes = prev;
-    }
+    return ReportCalculator.mergeAndParseBills(rawBills, rawHistory);
   }
 
   try {
@@ -60,12 +56,6 @@ Future<List<BillModel>> parseBillsOffMainThread(
       _ParseBillsPayload(rawBills, rawHistory, offsetMin),
     );
   } catch (_) {
-    final prev = BusinessDay.startMinutes;
-    try {
-      if (offsetMin != prev) BusinessDay.startMinutes = offsetMin;
-      return ReportCalculator.mergeAndParseBills(rawBills, rawHistory);
-    } finally {
-      if (BusinessDay.startMinutes != prev) BusinessDay.startMinutes = prev;
-    }
+    return ReportCalculator.mergeAndParseBills(rawBills, rawHistory);
   }
 }

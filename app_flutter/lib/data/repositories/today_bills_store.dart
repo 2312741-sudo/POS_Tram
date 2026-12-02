@@ -89,6 +89,34 @@ class TodayBillsStore {
   final Map<String, _StoreTodayEntry> _entries = <String, _StoreTodayEntry>{};
   bool _listeningBusinessDay = false;
 
+  // Kết nối máy chủ (.info/connected): lúc mới mở app, truy vấn có thể chỉ nhận bản trống từ bộ nhớ tạm trên máy
+  // trước khi kết nối xong → khi vừa có kết nối thì gắn lại truy vấn để chắc chắn lấy dữ liệu thật từ máy chủ.
+  StreamSubscription<DatabaseEvent>? _connSub;
+  bool? _connected;
+
+  void _ensureConnectionListener() {
+    if (_connSub != null) return;
+    try {
+      _connSub = _getRootRef().root.child('.info/connected').onValue.listen((ev) {
+        final now = ev.snapshot.value == true;
+        final prev = _connected;
+        _connected = now;
+        if (now && prev == false) {
+          for (final e in _entries.values.toList()) {
+            if (e.subscribers.isNotEmpty) _syncEntryWindow(e, force: true);
+          }
+        }
+      }, onError: (_) {});
+    } catch (_) {}
+  }
+
+  void _maybeRemoveConnectionListener() {
+    if (_entries.values.any((e) => e.subscribers.isNotEmpty)) return;
+    _connSub?.cancel();
+    _connSub = null;
+    _connected = null;
+  }
+
   TodayBillsStore({required DatabaseReference Function() getRootRef}) : _getRootRef = getRootRef;
 
   void _ensureBusinessDayListener() {
@@ -123,6 +151,7 @@ class TodayBillsStore {
       final sub = _TodaySubscriber(controller, minSinceMs);
       entry.subscribers.add(sub);
       _ensureBusinessDayListener();
+      _ensureConnectionListener();
 
       if (entry.cachedBills != null && !controller.isClosed) {
         controller.add(entry.cachedBills!);
@@ -136,6 +165,7 @@ class TodayBillsStore {
           entry.cancelRtdbSubscriptions();
           entry.resetRawSnapshots();
           _maybeRemoveBusinessDayListener();
+          _maybeRemoveConnectionListener();
         } else {
           // Thu hẹp lại cửa sổ nếu subscriber cuối cùng yêu cầu mở rộng đã thoát
           _syncEntryWindow(entry);
@@ -144,12 +174,12 @@ class TodayBillsStore {
     }, isBroadcast: true);
   }
 
-  void _syncEntryWindow(_StoreTodayEntry entry) {
+  void _syncEntryWindow(_StoreTodayEntry entry, {bool force = false}) {
     if (entry.subscribers.isEmpty || entry.storeCode.isEmpty) return;
     final desiredSinceMs = BillQueryWindow.liveSinceMs(
       earliestOpenShiftMs: entry.earliestSubscriberSinceMs,
     );
-    if (entry.attached && entry.activeSinceMs == desiredSinceMs) return;
+    if (!force && entry.attached && entry.activeSinceMs == desiredSinceMs) return;
 
     entry.cancelRtdbSubscriptions();
     entry.resetRawSnapshots();
@@ -287,5 +317,6 @@ class TodayBillsStore {
     }
     _entries.clear();
     _maybeRemoveBusinessDayListener();
+    _maybeRemoveConnectionListener();
   }
 }

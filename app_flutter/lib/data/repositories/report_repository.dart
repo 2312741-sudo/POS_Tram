@@ -1109,8 +1109,23 @@ class ReportRepository {
     }
   }
 
+  /// Chờ có kết nối máy chủ (tối đa [max]) trước khi đọc 1 lần. Lúc mới mở app, `get()` khi chưa kết nối xong trả về
+  /// bộ nhớ tạm trên máy — với truy vấn theo ngày thường là TRỐNG → báo cáo / biểu đồ hiện 0đ tới khi kéo làm mới.
+  Future<bool> _awaitServerConnection({Duration max = const Duration(seconds: 6)}) async {
+    try {
+      return await _root
+          .child('.info/connected')
+          .onValue
+          .map((e) => e.snapshot.value == true)
+          .firstWhere((c) => c, orElse: () => false)
+          .timeout(max);
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Đọc 1 lần/chi nhánh các bản ghi hóa đơn cũ không có trường số `timestamp` hợp lệ.
-  Future<({Object? bills, Object? history})> _getLegacyBillsRaw(String code) async {
+  Future<({Object? bills, Object? history})> _getLegacyBillsRaw(String code, {bool online = true}) async {
     final cached = _legacyRawByStore[code];
     if (cached != null) return cached;
     final bRef = _getStoreBillsRef(code);
@@ -1127,16 +1142,17 @@ class ReportRepository {
       bills: mergedBills.isEmpty ? null : mergedBills,
       history: mergedHist.isEmpty ? null : mergedHist,
     );
-    _legacyRawByStore[code] = res;
+    if (online) _legacyRawByStore[code] = res; // chưa kết nối máy chủ thì không giữ (có thể là bản trống từ bộ nhớ tạm)
     return res;
   }
 
-  Future<List<BillModel>> _fetchBillsInMsWindow(
+  Future<({List<BillModel> bills, bool online})> _fetchBillsInMsWindow(
     String code,
     int fromMs,
     int toMs, {
     required int businessDayStartMinutes,
   }) async {
+    final online = await _awaitServerConnection();
     final bRef = _getStoreBillsRef(code);
     final hRef = _getStoreHistoryRef(code);
     final fromD = fromMs.toDouble();
@@ -1150,7 +1166,7 @@ class ReportRepository {
       _safeQueryGet(hRef.orderByChild('createdAt').startAt(fromD).endAt(toD)),
       _safeQueryGet(hRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
     ]);
-    final legacy = await _getLegacyBillsRaw(code);
+    final legacy = await _getLegacyBillsRaw(code, online: online);
 
     final mergedRawBills = BillQueryWindow.mergeRawNodeSnapshots([
       queryResults[0],
@@ -1165,11 +1181,12 @@ class ReportRepository {
       legacy.history,
     ]);
 
-    return parseBillsOffMainThread(
+    final bills = await parseBillsOffMainThread(
       mergedRawBills.isEmpty ? null : mergedRawBills,
       mergedRawHistory.isEmpty ? null : mergedRawHistory,
       businessDayStartMinutes,
     );
+    return (bills: bills, online: online);
   }
 
   /// Luồng hóa đơn dùng chung (chỉ lắng nghe từ đầu ngày kinh doanh hiện tại).
@@ -1208,18 +1225,20 @@ class ReportRepository {
       }
 
       try {
-        final deduped = await _fetchBillsInMsWindow(
+        final fetched = await _fetchBillsInMsWindow(
           code,
           window.fromMs,
           window.toMs,
           businessDayStartMinutes: offsetMin,
         );
+        final deduped = fetched.bills;
         final filtered = deduped.where((b) {
           final dt = ReportDateUtils.toUtc7(BusinessDay.shiftMs(b.reportTimeMs, offsetMin));
           return ReportDateUtils.isInRange(dt, startDate, endDate);
         }).toList();
 
-        if (isPastOnly) {
+        // Chỉ giữ đệm khi đọc được từ máy chủ (chưa kết nối → có thể là bản trống từ bộ nhớ tạm)
+        if (isPastOnly && fetched.online) {
           _rangeBillsCache.remove(cacheKey);
           _rangeBillsCache[cacheKey] = (fetchedAtMs: nowMs, bills: filtered);
           while (_rangeBillsCache.length > _maxRangeCacheEntries) {
@@ -1314,12 +1333,12 @@ class ReportRepository {
       final offsetMin = await _resolveBusinessDayStartMinutes(code);
       final start = shift.openedAt - (10 * 60 * 1000);
       final end = (shift.closedAt ?? DateTime.now().millisecondsSinceEpoch) + (10 * 60 * 1000);
-      final all = await _fetchBillsInMsWindow(
+      final all = (await _fetchBillsInMsWindow(
         code,
         start,
         end,
         businessDayStartMinutes: offsetMin,
-      );
+      )).bills;
       return all.where((b) => billBelongsToShift(b, shift)).toList();
     } catch (_) {
       return <BillModel>[];
