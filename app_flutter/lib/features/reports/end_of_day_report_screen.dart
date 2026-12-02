@@ -160,7 +160,8 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
 
   Future<void> _loadStores() async {
     try {
-      final list = await _fb.getAllStores();
+      // Chỉ chi nhánh có quyền xem báo cáo THEO VAI TRÒ Ở CHI NHÁNH ĐÓ
+      final list = await _fb.getReportableStores();
       if (mounted && list.isNotEmpty) {
         setState(() => _stores = list);
       }

@@ -10,6 +10,7 @@ import '../../core/reports/bill_query_window.dart';
 import '../../core/reports/daily_sales_cache.dart';
 import '../../core/reports/report_date_utils.dart';
 import '../models/app_models.dart';
+import '../../core/permissions/app_permissions.dart';
 import 'seed_data.dart';
 import 'today_bills_store.dart';
 import '../services/customer_import_service.dart';
@@ -287,6 +288,41 @@ class ReportRepository {
     } catch (_) {
       return fallback;
     }
+  }
+
+  /// Chi nhánh tài khoản này được XEM BÁO CÁO — xét quyền theo vai trò Ở TỪNG chi nhánh (vd Quản lý TRAM01 nhưng chỉ
+  /// là Nhân viên TRAM05 → không xem được báo cáo TRAM05), không lấy quyền của chi nhánh đang mở.
+  Future<List<StoreInfoModel>> getReportableStores() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final stores = await getAllStores();
+    if (uid.isEmpty) return const <StoreInfoModel>[];
+    final checked = await Future.wait(stores.map((s) async {
+      try {
+        final parts = await Future.wait([
+          _root.child('stores').child(s.storeCode).child('users').child(uid).get().timeout(const Duration(seconds: 4)),
+          _root.child('stores').child(s.storeCode).child('roles').get().timeout(const Duration(seconds: 4)),
+        ]);
+        final u = parts[0];
+        if (!u.exists || u.value is! Map) return null;
+        final profile = UserModel.fromMap(Map<dynamic, dynamic>.from(u.value as Map), uid);
+        if (!profile.isActive) return null;
+        final roles = <RoleModel>[];
+        final r = parts[1].value;
+        if (r is Map) {
+          r.forEach((k, v) {
+            if (v is Map) roles.add(RoleModel.fromMap(Map<dynamic, dynamic>.from(v), k.toString()));
+          });
+        }
+        final ok = profile.isOwner ||
+            profile.isManager ||
+            profile.isStoreOwner(s.ownerId) ||
+            profile.can(AppPermissions.viewReports, roles, s.ownerId);
+        return ok ? s : null;
+      } catch (_) {
+        return null; // không đọc được hồ sơ / vai trò → không cho xem
+      }
+    }));
+    return checked.whereType<StoreInfoModel>().toList();
   }
 
   // ==================== STORE INITIALIZATION & SEEDER ====================

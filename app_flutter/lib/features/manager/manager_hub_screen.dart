@@ -217,6 +217,14 @@ class _ManagerHubScreenState extends State<ManagerHubScreen> {
                             return;
                           }
                           if (!mounted) return;
+                          // Ở chi nhánh mới không có quyền màn Quản lý (vd chỉ là nhân viên) → về màn bán hàng
+                          if (!_auth.canAccessManagerHub) {
+                            sm.showSnackBar(SnackBar(
+                              content: Text('Đã chuyển sang $sName ($sCode). Bạn không có quyền xem màn Quản lý ở chi nhánh này.'),
+                            ));
+                            context.go('/tables');
+                            return;
+                          }
                           sm.showSnackBar(
                             SnackBar(
                               content: Text('Đã chuyển sang chi nhánh: $sName ($sCode)'),

@@ -196,6 +196,8 @@ class FirebaseService {
   Stream<List<StoreInfoModel>> storesStream() => _reportRepo.storesStream();
 
   Future<List<StoreInfoModel>> getAllStores() => _reportRepo.getAllStores();
+  /// Chi nhánh được xem báo cáo (quyền theo vai trò ở từng chi nhánh)
+  Future<List<StoreInfoModel>> getReportableStores() => _reportRepo.getReportableStores();
 
   // ==================== ROLES ====================
   Stream<List<RoleModel>> rolesStream() => _authRepo.rolesStream();

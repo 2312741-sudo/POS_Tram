@@ -221,7 +221,8 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
     });
 
     try {
-      final stores = await _fb.getAllStores();
+      // Chỉ chi nhánh có quyền xem báo cáo THEO VAI TRÒ Ở CHI NHÁNH ĐÓ
+      final stores = await _fb.getReportableStores();
       if (mounted) {
         setState(() {
           _stores = stores;
