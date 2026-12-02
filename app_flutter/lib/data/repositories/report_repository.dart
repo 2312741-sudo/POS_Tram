@@ -4,6 +4,7 @@ import '../../core/domain/shift_scope.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart' hide Transaction, Query;
+import 'rtdb_query_once.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../../core/reports/bill_isolate_parser.dart';
 import '../../core/reports/bill_query_window.dart';
@@ -378,7 +379,7 @@ class ReportRepository {
   // ==================== AUDIT LOGS ====================
   /// ĐỦ mọi thao tác trong khoảng [fromMs, toMs] (theo timestamp), mới nhất trước — cho màn Giám sát khi chọn khoảng ngày
   Future<List<AuditLogModel>> auditLogsInRange(int fromMs, int toMs) async {
-    final snap = await auditLogsRef.orderByChild('timestamp').startAt(fromMs).endAt(toMs).get().timeout(const Duration(seconds: 20));
+    final snap = await queryOnce(auditLogsRef.orderByChild('timestamp').startAt(fromMs).endAt(toMs), timeout: const Duration(seconds: 20));
     final list = <AuditLogModel>[];
     final v = snap.value;
     if (v is Map) {
@@ -515,7 +516,7 @@ class ReportRepository {
     }
     try {
       // Lấy dư để sau khi lọc theo tài khoản vẫn đủ ca của chính họ
-      final snap = await cashShiftsRef.limitToLast(limit * 4).get().timeout(const Duration(seconds: 4));
+      final snap = await queryOnce(cashShiftsRef.limitToLast(limit * 4), timeout: const Duration(seconds: 4));
       if (!snap.exists || snap.value == null) {
         if (_cachedCashShiftsStoreCode == _currentStoreCode && _cachedCashShiftsList != null) {
           return scopeVisibleShifts(_cachedCashShiftsList!);
@@ -537,7 +538,7 @@ class ReportRepository {
     if (!forceRefresh && cached != null && cached.isOpen) return cached;
     final id = shiftIdentity;
     try {
-      final snap = await cashShiftsRef.limitToLast(300).get().timeout(const Duration(seconds: 5));
+      final snap = await queryOnce(cashShiftsRef.limitToLast(300), timeout: const Duration(seconds: 5));
       if (!snap.exists || snap.value == null) return null;
       final all = _parseShifts(snap.value);
       // Cập nhật bản sao thô để activeShiftCache/lọc dùng được ngay
@@ -563,7 +564,7 @@ class ReportRepository {
     }
     try {
       // Mỗi tài khoản 1 ca: đóng ca CŨ CÒN TREO của CHÍNH tài khoản này (không đụng ca người khác)
-      final snap = await cashShiftsRef.limitToLast(300).get().timeout(const Duration(seconds: 3));
+      final snap = await queryOnce(cashShiftsRef.limitToLast(300), timeout: const Duration(seconds: 3));
       if (snap.exists && snap.value != null) {
         for (final s in _parseShifts(snap.value)) {
           if (s.isOpen && s.id != shift.id && shiftOwnedBy(s, uid: shift.staffUid, username: shift.staffUsername)) {
@@ -602,14 +603,9 @@ class ReportRepository {
         final code = e.key.toString().toUpperCase().trim();
         if (e.value != true || code == here) continue;
         try {
-          final snap = await _root
-              .child('stores')
-              .child(code)
-              .child('cash_shifts')
-              .orderByChild('staffUid')
-              .equalTo(shift.staffUid)
-              .get()
-              .timeout(const Duration(seconds: 4));
+          final snap = await queryOnce(
+              _root.child('stores').child(code).child('cash_shifts').orderByChild('staffUid').equalTo(shift.staffUid),
+              timeout: const Duration(seconds: 4));
           for (final s in _parseShifts(snap.value)) {
             if (s.isOpen) {
               throw _OpenShiftElsewhere('Bạn đang có ca ${s.shiftCode} tại cửa hàng $code chưa chốt. Hãy chốt ca đó trước khi mở ca mới.');
@@ -795,7 +791,7 @@ class ReportRepository {
                 .startAt((billTime - 48 * 3600 * 1000).toDouble())
                 .endAt((billTime + 2 * 3600 * 1000).toDouble())
             : cashShiftsRef.orderByChild('openedAt').limitToLast(100);
-        final snap = await q.get().timeout(const Duration(seconds: 5));
+        final snap = await queryOnce(q, timeout: const Duration(seconds: 5));
         target = findBillShift(bill, snap.exists && snap.value != null ? _parseShifts(snap.value) : const <CashShiftModel>[]);
       }
     } catch (_) {
@@ -1144,13 +1140,14 @@ class ReportRepository {
   /// Đọc 1 lần, LỖI / QUÁ GIỜ thì ném lỗi (không trả null như _safeQueryGet): báo cáo theo khoảng ngày không được coi
   /// "đọc hỏng" là "không có hóa đơn" — trước đây mạng chậm quá 8 giây → số / biểu đồ bị ghi đè thành 0đ.
   Future<Object?> _strictQueryGet(Query q, {Duration timeout = const Duration(seconds: 25)}) async {
-    final snap = await q.get().timeout(timeout);
+    // Bản đầu về ngay thường là bộ nhớ đệm trên máy → chờ thêm chút để nhận bản máy chủ
+    final snap = await queryOnce(q, timeout: timeout, settle: const Duration(milliseconds: 1200));
     return snap.exists ? snap.value : null;
   }
 
   Future<Object?> _safeQueryGet(Query q, {Duration timeout = const Duration(seconds: 8)}) async {
     try {
-      final snap = await q.get().timeout(timeout);
+      final snap = await queryOnce(q, timeout: timeout, settle: const Duration(milliseconds: 1200));
       return snap.exists ? snap.value : null;
     } catch (_) {
       return null;

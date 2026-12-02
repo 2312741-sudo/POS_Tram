@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'rtdb_query_once.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import '../../core/domain/order_merge.dart';
@@ -2742,7 +2743,7 @@ class OrderRepository {
     if (removeQty <= 0) return;
     try {
       final sinceMs = (DateTime.now().millisecondsSinceEpoch - _kitchenLiveWindowMs).toDouble();
-      final snap = await kitchenOrdersRef.orderByChild('timestamp').startAt(sinceMs).get().timeout(const Duration(seconds: 4));
+      final snap = await queryOnce(kitchenOrdersRef.orderByChild('timestamp').startAt(sinceMs), timeout: const Duration(seconds: 4));
       if (!snap.exists || snap.value is! Map) return;
       final want = _kitchenItemKey(line.toMap());
       var left = removeQty;
@@ -2789,7 +2790,7 @@ class OrderRepository {
   Future<void> cancelKitchenOrdersForTable({required String tableName, String? orderCode}) async {
     try {
       final sinceMs = (DateTime.now().millisecondsSinceEpoch - _kitchenLiveWindowMs).toDouble();
-      final snap = await kitchenOrdersRef.orderByChild('timestamp').startAt(sinceMs).get().timeout(const Duration(seconds: 4));
+      final snap = await queryOnce(kitchenOrdersRef.orderByChild('timestamp').startAt(sinceMs), timeout: const Duration(seconds: 4));
       if (!snap.exists || snap.value is! Map) return;
       final updates = <String, Object?>{};
       for (final e in (snap.value as Map).entries) {
@@ -2961,7 +2962,7 @@ class OrderRepository {
   Future<List<KitchenOrderModel>> kitchenOrdersInRange({String? storeCode, required int fromMs, required int toMs}) async {
     final sc = (storeCode != null && storeCode.trim().isNotEmpty) ? storeCode.trim().toUpperCase() : _currentStoreCode;
     final ref = _root.child('stores').child(sc).child('kitchen_orders');
-    final snap = await ref.orderByChild('timestamp').startAt(fromMs).endAt(toMs).get();
+    final snap = await queryOnce(ref.orderByChild('timestamp').startAt(fromMs).endAt(toMs));
     final v = snap.value;
     if (!snap.exists || v is! Map) return [];
     return v.entries
@@ -2977,7 +2978,7 @@ class OrderRepository {
     final ref = _root.child('stores').child(sc).child('kitchen_orders');
     final DataSnapshot snap;
     if (fromMs != null && toMs != null) {
-      snap = await ref.orderByChild('timestamp').startAt(fromMs).endAt(toMs).get();
+      snap = await queryOnce(ref.orderByChild('timestamp').startAt(fromMs).endAt(toMs));
     } else {
       snap = await ref.get();
     }

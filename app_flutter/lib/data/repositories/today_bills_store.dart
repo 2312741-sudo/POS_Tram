@@ -36,10 +36,6 @@ class _StoreTodayEntry {
   Object? historyByTs;
   Object? historyByCancelled;
 
-  // Bản đọc 1 lần TRỰC TIẾP từ máy chủ (get) sau khi gắn truy vấn: lúc mới mở app, listener có thể chỉ nhận bản
-  // trống / thiếu từ bộ nhớ tạm trên máy và không tự đầy đủ cho tới khi kéo làm mới → gộp thêm bản này.
-  Object? primedBills;
-  Object? primedHistory;
   int generation = 0;
 
   bool hasPrimaryBillsSnapshot = false;
@@ -83,8 +79,6 @@ class _StoreTodayEntry {
   }
 
   void resetRawSnapshots() {
-    primedBills = null;
-    primedHistory = null;
     billsByTs = null;
     billsByCreated = null;
     billsByCancelled = null;
@@ -226,7 +220,6 @@ class TodayBillsStore {
         entry.hasPrimaryBillsSnapshot = true;
         entry.billsByTs = ev.snapshot.exists ? ev.snapshot.value : null;
         debugPrint('[DIAG today] bills.ts n=${_diagN(entry.billsByTs)} gen=$gen connected=$_connected');
-        if (_covers([entry.billsByTs], entry.primedBills)) entry.primedBills = null; // listener đã đủ → bỏ bản đọc 1 lần
         _emitEntry(entry);
       },
       onError: (_) => onSubError(),
@@ -250,7 +243,6 @@ class TodayBillsStore {
         entry.hasPrimaryHistorySnapshot = true;
         entry.historyByTs = ev.snapshot.exists ? ev.snapshot.value : null;
         debugPrint('[DIAG today] history.ts n=${_diagN(entry.historyByTs)} gen=$gen connected=$_connected');
-        if (_covers([entry.historyByTs], entry.primedHistory)) entry.primedHistory = null;
         if (entry.hasPrimaryBillsSnapshot || entry.historyByTs != null) {
           _emitEntry(entry);
         }
@@ -268,7 +260,8 @@ class TodayBillsStore {
       onError: (_) {},
     );
 
-    unawaited(_primeFromServer(entry, gen, bRef, hRef, sinceNum));
+    // KHÔNG đọc thêm 1 lần bằng get(): SDK ghi kết quả get() của truy vấn vào bộ nhớ đệm như cả nút → chính các
+    // listener này bị tính lại thành RỖNG (log thật: 90 đơn → 0). Listener tự lấy dữ liệu máy chủ khi kết nối.
 
     entry.rolloverTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (entry.subscribers.isEmpty) return;
@@ -279,52 +272,6 @@ class TodayBillsStore {
         _syncEntryWindow(entry);
       }
     });
-  }
-
-  /// Chờ có kết nối máy chủ rồi đọc 1 lần cùng cửa sổ thời gian; gộp vào kết quả (listener vẫn cập nhật tiếp).
-  Future<void> _primeFromServer(
-    _StoreTodayEntry entry,
-    int gen,
-    DatabaseReference bRef,
-    DatabaseReference hRef,
-    double sinceNum,
-  ) async {
-    try {
-      await _getRootRef()
-          .root
-          .child('.info/connected')
-          .onValue
-          .map((e) => e.snapshot.value == true)
-          .firstWhere((c) => c, orElse: () => false)
-          .timeout(const Duration(seconds: 10));
-    } catch (_) {}
-    if (entry.generation != gen || entry.subscribers.isEmpty) return;
-    Future<Object?> read(Query q) async {
-      try {
-        final snap = await q.get().timeout(const Duration(seconds: 10));
-        return snap.exists ? snap.value : null;
-      } catch (_) {
-        return null;
-      }
-    }
-
-    final parts = await Future.wait<Object?>([
-      read(bRef.orderByChild('timestamp').startAt(sinceNum)),
-      read(hRef.orderByChild('timestamp').startAt(sinceNum)),
-    ]);
-    if (entry.generation != gen || entry.subscribers.isEmpty) return;
-    debugPrint('[DIAG today] prime gen=$gen bills=${_diagN(parts[0])} history=${_diagN(parts[1])}');
-    entry.primedBills = BillQueryWindow.mergeRawNodeSnapshots([parts[0]]);
-    entry.primedHistory = BillQueryWindow.mergeRawNodeSnapshots([parts[1]]);
-    entry.hasPrimaryBillsSnapshot = true;
-    _emitEntry(entry);
-  }
-
-  /// Bản listener [live] đã chứa mọi hóa đơn của bản đọc 1 lần [primed] (theo khóa)?
-  static bool _covers(List<Object?> live, Object? primed) {
-    if (primed is! Map || primed.isEmpty) return true;
-    final liveKeys = BillQueryWindow.mergeRawNodeSnapshots(live).keys.toSet();
-    return primed.keys.every((k) => liveKeys.contains(k.toString()));
   }
 
   /// Gắn lại truy vấn của chi nhánh (vd sau khi xóa hóa đơn) để bỏ bản đọc 1 lần cũ.
@@ -343,15 +290,12 @@ class TodayBillsStore {
       return;
     }
     try {
-      // Bản đọc 1 lần đặt TRƯỚC: dữ liệu listener (mới hơn) ghi đè cùng khóa
       final mergedRawBills = BillQueryWindow.mergeRawNodeSnapshots([
-        entry.primedBills,
         entry.billsByTs,
         entry.billsByCreated,
         entry.billsByCancelled,
       ]);
       final mergedRawHistory = BillQueryWindow.mergeRawNodeSnapshots([
-        entry.primedHistory,
         entry.historyByTs,
         entry.historyByCancelled,
       ]);
