@@ -6,6 +6,8 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart' hide FirebaseService;
 import 'package:firebase_database/firebase_database.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/domain/business_day.dart';
 import '../models/app_models.dart';
 import '../models/staff_call_model.dart';
 import '../repositories/seed_data.dart';
@@ -125,6 +127,9 @@ class FirebaseService {
 
   void clearSession() {
     _currentStoreCode = 'TRAM01';
+    _dayStartSub?.cancel();
+    _dayStartSub = null;
+    _dayStartCode = null;
     _todayBillsStore.clearAll();
     _orderRepo.clearProductsCache();
     _reportRepo.clearSession();
@@ -137,6 +142,49 @@ class FirebaseService {
     _reportRepo.clearShiftCache();
     _syncDependentServices();
     _scheduleStockRetry();
+    _watchBusinessDayStart();
+  }
+
+  // ==================== GIỜ BẮT ĐẦU NGÀY KINH DOANH ====================
+  // Nguồn DUY NHẤT cho BusinessDay.startMinutes của chi nhánh đang dùng: lắng nghe riêng trường
+  // storeInfo/businessDayStartMinute. Trước đây lấy từ cả nút storeInfo đọc bằng get() — lúc mới mở app bản lưu tạm
+  // trên máy có thể chỉ có vài trường (vd storeName) → đọc ra 0h thay vì 04:00 → sau 0h "hôm nay" nhảy sang ngày mới
+  // và doanh thu hôm nay về 0đ (hiện số rồi lại rớt). Listener một trường không phát giá trị từ bản lưu thiếu.
+  StreamSubscription<DatabaseEvent>? _dayStartSub;
+  String? _dayStartCode;
+  static const String _dayStartPrefPrefix = 'business_day_start_';
+
+  void _watchBusinessDayStart() {
+    final code = _currentStoreCode;
+    if (code.isEmpty || (_dayStartCode == code && _dayStartSub != null)) return;
+    _dayStartSub?.cancel();
+    _dayStartCode = code;
+    var gotLive = false;
+    // Giá trị đã biết lần trước của chi nhánh này: áp ngay, khỏi chờ mạng
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final saved = prefs.getInt('$_dayStartPrefPrefix$code');
+        if (saved != null && !gotLive && _dayStartCode == code) BusinessDay.startMinutes = saved;
+      } catch (_) {}
+    }());
+    try {
+      _dayStartSub = storeInfoRef.child('businessDayStartMinute').onValue.listen((ev) {
+        if (_dayStartCode != code) return;
+        gotLive = true;
+        final mins = BusinessDay.normalize(ev.snapshot.value);
+        BusinessDay.startMinutes = mins;
+        unawaited(SharedPreferences.getInstance()
+            .then((p) => p.setInt('$_dayStartPrefPrefix$code', mins))
+            .catchError((_) => false));
+      }, onError: (_) {
+        // Bị từ chối (chưa đăng nhập…) → lần switchStore sau gắn lại
+        if (_dayStartCode == code) {
+          _dayStartSub = null;
+          _dayStartCode = null;
+        }
+      });
+    } catch (_) {}
   }
 
   /// Đồng bộ chi nhánh cho các service kho / khuyến mãi (trước đây luôn dùng TRAM01)

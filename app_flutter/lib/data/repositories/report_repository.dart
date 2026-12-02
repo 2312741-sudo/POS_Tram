@@ -153,8 +153,8 @@ class ReportRepository {
 
   /// Cấu hình điểm toàn chuỗi (loyalty_config) ưu tiên hơn cấu hình riêng của chi nhánh; không đọc được → giữ nguyên.
   Future<StoreInfoModel> _withChainLoyalty(StoreInfoModel info) async {
-    // Cửa hàng đang dùng: nạp giờ bắt đầu ngày kinh doanh cho mọi báo cáo / bộ lọc theo ngày
-    BusinessDay.startMinutes = info.businessDayStartMinute;
+    // Giờ bắt đầu ngày kinh doanh KHÔNG nạp từ đây: bản đọc cả nút storeInfo có thể thiếu trường (bản lưu tạm trên máy)
+    // → ra 0h sai. FirebaseService lắng nghe riêng storeInfo/businessDayStartMinute.
     try {
       final snap = await storeInfoRef.root.child('loyalty_config').get().timeout(const Duration(seconds: 2));
       return info.withChainLoyalty(snap.value);
