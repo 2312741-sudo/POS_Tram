@@ -1136,6 +1136,13 @@ class ReportRepository {
     }
   }
 
+  /// Đọc 1 lần, LỖI / QUÁ GIỜ thì ném lỗi (không trả null như _safeQueryGet): báo cáo theo khoảng ngày không được coi
+  /// "đọc hỏng" là "không có hóa đơn" — trước đây mạng chậm quá 8 giây → số / biểu đồ bị ghi đè thành 0đ.
+  Future<Object?> _strictQueryGet(Query q, {Duration timeout = const Duration(seconds: 25)}) async {
+    final snap = await q.get().timeout(timeout);
+    return snap.exists ? snap.value : null;
+  }
+
   Future<Object?> _safeQueryGet(Query q, {Duration timeout = const Duration(seconds: 8)}) async {
     try {
       final snap = await q.get().timeout(timeout);
@@ -1161,17 +1168,26 @@ class ReportRepository {
   }
 
   /// Đọc 1 lần/chi nhánh các bản ghi hóa đơn cũ không có trường số `timestamp` hợp lệ.
+  /// 01/11/2026 00:00 (giờ VN): từ đây mọi hóa đơn app + web đều có `timestamp` số.
+  static final int _legacyCutoffMs = DateTime.utc(2026, 10, 31, 17).millisecondsSinceEpoch;
+
   Future<({Object? bills, Object? history})> _getLegacyBillsRaw(String code, {bool online = true}) async {
     final cached = _legacyRawByStore[code];
     if (cached != null) return cached;
     final bRef = _getStoreBillsRef(code);
     final hRef = _getStoreHistoryRef(code);
-    final parts = await Future.wait<Object?>([
-      _safeQueryGet(bRef.orderByChild('timestamp').endAt(0), timeout: const Duration(seconds: 4)),
-      _safeQueryGet(bRef.orderByChild('timestamp').startAt(''), timeout: const Duration(seconds: 4)),
-      _safeQueryGet(hRef.orderByChild('timestamp').endAt(0), timeout: const Duration(seconds: 4)),
-      _safeQueryGet(hRef.orderByChild('timestamp').startAt(''), timeout: const Duration(seconds: 4)),
-    ]);
+    // Lỗi / quá giờ → bỏ qua lần này, KHÔNG giữ bản trống trong bộ đệm cả phiên
+    final List<Object?> parts;
+    try {
+      parts = await Future.wait<Object?>([
+        _strictQueryGet(bRef.orderByChild('timestamp').endAt(0)),
+        _strictQueryGet(bRef.orderByChild('timestamp').startAt('')),
+        _strictQueryGet(hRef.orderByChild('timestamp').endAt(0)),
+        _strictQueryGet(hRef.orderByChild('timestamp').startAt('')),
+      ]);
+    } catch (_) {
+      return (bills: null, history: null);
+    }
     final mergedBills = BillQueryWindow.mergeRawNodeSnapshots([parts[0], parts[1]]);
     final mergedHist = BillQueryWindow.mergeRawNodeSnapshots([parts[2], parts[3]]);
     final res = (
@@ -1198,14 +1214,25 @@ class ReportRepository {
     // là đủ; hóa đơn cũ không có `timestamp` số lấy ở _getLegacyBillsRaw. Không đọc thêm theo `createdAt`: gần như
     // trùng hoàn toàn với `timestamp` → tải gấp đôi dữ liệu.
     // Đọc song song (trước đây hóa đơn cũ đọc SAU 4 truy vấn → cộng dồn thời gian chờ)
-    final legacyFuture = _getLegacyBillsRaw(code, online: online);
-    final queryResults = await Future.wait<Object?>([
-      _safeQueryGet(bRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
-      _safeQueryGet(bRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
-      _safeQueryGet(hRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
-      _safeQueryGet(hRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
-    ]);
-    final legacy = await legacyFuture;
+    // Hóa đơn cũ không có `timestamp` số chỉ có ở dữ liệu TRƯỚC [_legacyCutoffMs] (từ đó app + web luôn ghi
+    // timestamp). Quét chúng = tải TOÀN BỘ hóa đơn cũ (có thể rất lớn → app đứng, sơ đồ bàn không mở được) → chỉ quét
+    // khi khoảng cần xem bắt đầu trước mốc này; biểu đồ 7 ngày / hôm nay / tháng này không quét nữa.
+    final legacyFuture = fromMs < _legacyCutoffMs
+        ? _getLegacyBillsRaw(code, online: online)
+        : Future.value((bills: null as Object?, history: null as Object?));
+    final List<Object?> queryResults;
+    final ({Object? bills, Object? history}) legacy;
+    try {
+      queryResults = await Future.wait<Object?>([
+        _strictQueryGet(bRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
+        _strictQueryGet(bRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
+        _strictQueryGet(hRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
+        _strictQueryGet(hRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
+      ]);
+      legacy = await legacyFuture;
+    } catch (e) {
+      throw BillsReadException('Không tải được hóa đơn từ máy chủ (mạng chậm hoặc mất kết nối). Kéo để thử lại.');
+    }
 
     final mergedRawBills = BillQueryWindow.mergeRawNodeSnapshots([
       queryResults[0],
@@ -1284,7 +1311,10 @@ class ReportRepository {
         }
         return filtered;
       } catch (_) {
-        return _rangeBillsCache[cacheKey]?.bills ?? <BillModel>[];
+        // Đọc hỏng: trả bản đã có trong phiên; không có thì báo lỗi (màn hình giữ số cũ) — KHÔNG trả danh sách trống
+        final cached = _rangeBillsCache[cacheKey];
+        if (cached != null) return cached.bills;
+        rethrow;
       }
     }
 
@@ -1487,4 +1517,12 @@ class ReportRepository {
 class _OpenShiftElsewhere implements Exception {
   final String message;
   _OpenShiftElsewhere(this.message);
+}
+
+/// Đọc hóa đơn từ máy chủ không thành công (lỗi / quá giờ) — phân biệt với "không có hóa đơn".
+class BillsReadException implements Exception {
+  final String message;
+  BillsReadException(this.message);
+  @override
+  String toString() => message;
 }

@@ -221,6 +221,9 @@ function sanitizeAndDeduplicateMerged(
   return sortBillsDescending(deduplicateBills(out));
 }
 
+/** 01/11/2026 00:00 giờ VN: từ đây app + web luôn ghi `timestamp` số cho hóa đơn. */
+export const LEGACY_CUTOFF_MS = Date.UTC(2026, 9, 31, 17);
+
 async function fetchLegacyProbeForStore(db: Database, storeCode: string): Promise<LegacyProbeEntry> {
   const cached = legacyProbeCache.get(storeCode);
   if (cached) return cached;
@@ -292,7 +295,11 @@ export async function fetchStoreBillsInRange(
       get(query(historyRef, orderByChild("timestamp"), startAt(fromMs), endAt(toMs))),
       get(query(historyRef, orderByChild("createdAt"), startAt(fromMs), endAt(toMs))),
       get(query(historyRef, orderByChild("cancelledAt"), startAt(fromMs), endAt(toMs))),
-      fetchLegacyProbeForStore(db, storeCode),
+      // Hóa đơn thiếu `timestamp` số chỉ có trước 01/11/2026 → chỉ quét khi khoảng xem bắt đầu trước mốc đó
+      // (quét = tải toàn bộ hóa đơn cũ, rất nặng).
+      fromMs < LEGACY_CUTOFF_MS
+        ? fetchLegacyProbeForStore(db, storeCode)
+        : Promise.resolve<LegacyProbeEntry>({ bills: {}, history: {} }),
     ]);
 
     const mergedBills = mergeRawSnapshots([
