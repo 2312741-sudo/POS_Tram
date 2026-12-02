@@ -1197,13 +1197,15 @@ class ReportRepository {
     // `timestamp` (= giờ thanh toán, hoặc giờ tạo khi chưa thanh toán — app & web đều ghi) + `cancelledAt` (hủy sau)
     // là đủ; hóa đơn cũ không có `timestamp` số lấy ở _getLegacyBillsRaw. Không đọc thêm theo `createdAt`: gần như
     // trùng hoàn toàn với `timestamp` → tải gấp đôi dữ liệu.
+    // Đọc song song (trước đây hóa đơn cũ đọc SAU 4 truy vấn → cộng dồn thời gian chờ)
+    final legacyFuture = _getLegacyBillsRaw(code, online: online);
     final queryResults = await Future.wait<Object?>([
       _safeQueryGet(bRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
       _safeQueryGet(bRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
       _safeQueryGet(hRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
       _safeQueryGet(hRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
     ]);
-    final legacy = await _getLegacyBillsRaw(code, online: online);
+    final legacy = await legacyFuture;
 
     final mergedRawBills = BillQueryWindow.mergeRawNodeSnapshots([
       queryResults[0],

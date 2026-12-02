@@ -363,12 +363,12 @@ class _OverviewTabState extends State<OverviewTab> {
     return RefreshIndicator(
       color: context.tc.primary,
       onRefresh: () async {
-        await _loadPastSixDaysSummaries(forceRefresh: true);
-        if (widget.onRefresh != null) {
-          await widget.onRefresh!();
-        } else {
-          setState(() {});
-        }
+        // Làm mới hôm nay và 6 ngày trước SONG SONG (trước đây chờ xong 6 ngày mới làm mới hôm nay)
+        await Future.wait<void>([
+          _loadPastSixDaysSummaries(forceRefresh: true),
+          if (widget.onRefresh != null) widget.onRefresh!(),
+        ]);
+        if (widget.onRefresh == null && mounted) setState(() {});
       },
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),

@@ -101,6 +101,7 @@ class TodayBillsStore {
   // trước khi kết nối xong → khi vừa có kết nối thì gắn lại truy vấn để chắc chắn lấy dữ liệu thật từ máy chủ.
   StreamSubscription<DatabaseEvent>? _connSub;
   bool? _connected;
+  bool _everConnected = false;
 
   void _ensureConnectionListener() {
     if (_connSub != null) return;
@@ -109,7 +110,11 @@ class TodayBillsStore {
         final now = ev.snapshot.value == true;
         final prev = _connected;
         _connected = now;
-        if (now && prev == false) {
+        final wasEver = _everConnected;
+        if (now) _everConnected = true;
+        // Lần kết nối ĐẦU lúc mở app: listener vừa gắn tự đồng bộ + _primeFromServer đã chờ kết nối → không gắn lại
+        // (gắn lại = tải lại toàn bộ hóa đơn hôm nay lần nữa). Chỉ gắn lại khi mất mạng rồi có lại.
+        if (now && prev == false && wasEver) {
           for (final e in _entries.values.toList()) {
             if (e.subscribers.isNotEmpty) _syncEntryWindow(e, force: true);
           }
@@ -123,6 +128,7 @@ class TodayBillsStore {
     _connSub?.cancel();
     _connSub = null;
     _connected = null;
+    _everConnected = false;
   }
 
   TodayBillsStore({required DatabaseReference Function() getRootRef}) : _getRootRef = getRootRef;
@@ -214,21 +220,14 @@ class TodayBillsStore {
       (ev) {
         entry.hasPrimaryBillsSnapshot = true;
         entry.billsByTs = ev.snapshot.exists ? ev.snapshot.value : null;
-        if (_covers([entry.billsByTs, entry.billsByCancelled], entry.primedBills)) entry.primedBills = null; // listener đã đủ → bỏ bản đọc 1 lần
+        if (_covers([entry.billsByTs], entry.primedBills)) entry.primedBills = null; // listener đã đủ → bỏ bản đọc 1 lần
         _emitEntry(entry);
       },
       onError: (_) => onSubError(),
     );
 
-    entry.subBillsCreated = bRef.orderByChild('createdAt').startAt(sinceNum).onValue.listen(
-      (ev) {
-        entry.billsByCreated = ev.snapshot.exists ? ev.snapshot.value : null;
-        if (entry.hasPrimaryBillsSnapshot || entry.billsByCreated != null) {
-          _emitEntry(entry);
-        }
-      },
-      onError: (_) {},
-    );
+    // Không nghe thêm theo `createdAt`: mọi hóa đơn (app + web) đều ghi `timestamp` = giờ thanh toán (≥ giờ tạo) →
+    // truy vấn createdAt trùng gần như toàn bộ, chỉ làm tải hóa đơn hôm nay 2 lần.
 
     entry.subBillsCancelled = bRef.orderByChild('cancelledAt').startAt(sinceNum).onValue.listen(
       (ev) {
@@ -244,7 +243,7 @@ class TodayBillsStore {
       (ev) {
         entry.hasPrimaryHistorySnapshot = true;
         entry.historyByTs = ev.snapshot.exists ? ev.snapshot.value : null;
-        if (_covers([entry.historyByTs, entry.historyByCancelled], entry.primedHistory)) entry.primedHistory = null;
+        if (_covers([entry.historyByTs], entry.primedHistory)) entry.primedHistory = null;
         if (entry.hasPrimaryBillsSnapshot || entry.historyByTs != null) {
           _emitEntry(entry);
         }
@@ -304,13 +303,11 @@ class TodayBillsStore {
 
     final parts = await Future.wait<Object?>([
       read(bRef.orderByChild('timestamp').startAt(sinceNum)),
-      read(bRef.orderByChild('cancelledAt').startAt(sinceNum)),
       read(hRef.orderByChild('timestamp').startAt(sinceNum)),
-      read(hRef.orderByChild('cancelledAt').startAt(sinceNum)),
     ]);
     if (entry.generation != gen || entry.subscribers.isEmpty) return;
-    entry.primedBills = BillQueryWindow.mergeRawNodeSnapshots([parts[0], parts[1]]);
-    entry.primedHistory = BillQueryWindow.mergeRawNodeSnapshots([parts[2], parts[3]]);
+    entry.primedBills = BillQueryWindow.mergeRawNodeSnapshots([parts[0]]);
+    entry.primedHistory = BillQueryWindow.mergeRawNodeSnapshots([parts[1]]);
     entry.hasPrimaryBillsSnapshot = true;
     _emitEntry(entry);
   }
