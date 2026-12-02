@@ -6,11 +6,14 @@
 // tự động dời cửa sổ khi `BusinessDay.startMinutes` đổi hoặc khi đồng hồ qua mốc ngày mới.
 
 import 'dart:async';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:firebase_database/firebase_database.dart';
 import '../../core/domain/business_day.dart';
 import '../../core/reports/bill_query_window.dart';
 import '../../core/reports/report_calculator.dart';
 import '../models/bill_model.dart';
+
+int _diagN(Object? x) => x is Map ? x.length : 0;
 
 class _TodaySubscriber {
   final MultiStreamController<List<BillModel>> controller;
@@ -200,6 +203,8 @@ class TodayBillsStore {
     entry.attached = true;
     entry.activeSinceMs = desiredSinceMs;
     final gen = ++entry.generation;
+    debugPrint('[DIAG today] attach ${entry.storeCode} gen=$gen since=${DateTime.fromMillisecondsSinceEpoch(desiredSinceMs)} '
+        'bizStart=${BusinessDay.startMinutes} force=$force connected=$_connected');
 
     final storeNode = _getRootRef().child('stores').child(entry.storeCode);
     final bRef = storeNode.child('bills');
@@ -220,6 +225,7 @@ class TodayBillsStore {
       (ev) {
         entry.hasPrimaryBillsSnapshot = true;
         entry.billsByTs = ev.snapshot.exists ? ev.snapshot.value : null;
+        debugPrint('[DIAG today] bills.ts n=${_diagN(entry.billsByTs)} gen=$gen connected=$_connected');
         if (_covers([entry.billsByTs], entry.primedBills)) entry.primedBills = null; // listener đã đủ → bỏ bản đọc 1 lần
         _emitEntry(entry);
       },
@@ -243,6 +249,7 @@ class TodayBillsStore {
       (ev) {
         entry.hasPrimaryHistorySnapshot = true;
         entry.historyByTs = ev.snapshot.exists ? ev.snapshot.value : null;
+        debugPrint('[DIAG today] history.ts n=${_diagN(entry.historyByTs)} gen=$gen connected=$_connected');
         if (_covers([entry.historyByTs], entry.primedHistory)) entry.primedHistory = null;
         if (entry.hasPrimaryBillsSnapshot || entry.historyByTs != null) {
           _emitEntry(entry);
@@ -306,6 +313,7 @@ class TodayBillsStore {
       read(hRef.orderByChild('timestamp').startAt(sinceNum)),
     ]);
     if (entry.generation != gen || entry.subscribers.isEmpty) return;
+    debugPrint('[DIAG today] prime gen=$gen bills=${_diagN(parts[0])} history=${_diagN(parts[1])}');
     entry.primedBills = BillQueryWindow.mergeRawNodeSnapshots([parts[0]]);
     entry.primedHistory = BillQueryWindow.mergeRawNodeSnapshots([parts[1]]);
     entry.hasPrimaryBillsSnapshot = true;
@@ -349,6 +357,8 @@ class TodayBillsStore {
       ]);
       final parsed = ReportCalculator.mergeAndParseBills(mergedRawBills, mergedRawHistory);
       entry.cachedBills = parsed;
+      debugPrint('[DIAG today] emit ${entry.storeCode} total=${parsed.length} '
+          'paid=${parsed.where((b) => b.status == 'PAID').length} subs=${entry.subscribers.length}');
       for (final s in entry.subscribers.toList()) {
         if (!s.controller.isClosed) {
           s.controller.add(parsed);
