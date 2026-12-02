@@ -52,6 +52,7 @@ interface OrderItem {
   toppingPrice?: number;
   discountAmount?: number;
   note?: string;
+  imageUrl?: string;
   imageBase64?: string;
   isSentKitchen?: boolean;
 }

@@ -1,8 +1,7 @@
 // lib/features/menu_management/menu_management_screen.dart
 import '../../core/utils/text_formatters.dart';
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:go_router/go_router.dart';
@@ -12,9 +11,10 @@ import '../../core/domain/item_options.dart';
 import '../../core/domain/menu_copy.dart';
 import '../../core/permissions/app_permissions.dart';
 import '../../core/services/auth_service.dart';
+import '../../core/services/product_image_service.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/utils/base64_image_cache.dart';
 import '../../core/utils/format_utils.dart';
+import '../../core/widgets/product_image_view.dart';
 import '../../data/models/app_models.dart';
 import '../../data/services/firebase_service.dart';
 import '../../widgets/common_widgets.dart';
@@ -123,13 +123,21 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
     _categoryFilter == 'Tất cả' || p.category == _categoryFilter
   ).toList();
 
-  Future<String?> _pickAndEncodeImage() async {
+  Future<Uint8List?> _pickAndCompressImage() async {
     try {
-      final img = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 800, imageQuality: 70);
+      final img = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 800,
+        maxHeight: 800,
+        imageQuality: 85,
+      );
       if (img == null) return null;
-      final bytes = await File(img.path).readAsBytes();
-      return base64Encode(bytes);
-    } catch (_) { return null; }
+      final rawBytes = await img.readAsBytes();
+      final compressed = await compressProductImageOffMainThread(rawBytes);
+      return compressed.bytes;
+    } catch (_) {
+      return null;
+    }
   }
 
   void _showProductDialog({ProductModel? existing}) {
@@ -143,7 +151,12 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
     final costPriceCtrl = TextEditingController(text: existing?.costPrice != null ? moneyInputText(existing!.costPrice!) : '');
     final unitCtrl = TextEditingController(text: existing?.unit ?? '');
     String selectedCat = existing?.category ?? (_categories.isNotEmpty ? _categories.first.name : '');
+    Uint8List? pickedImageBytes;
+    String? imageUrl = existing?.imageUrl;
     String? base64Image = existing?.imageBase64;
+    bool clearImage = false;
+    bool saving = false;
+    String? uploadError;
     bool isTopping = existing?.isTopping ?? false;
     final canCatalog = canManageNoteCatalog(_auth);
     List<String>? noteIds = existing?.noteGroupIds; // null = kế thừa nhóm món
@@ -152,7 +165,22 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
     showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
-        builder: (ctx, setSt) => AlertDialog(
+        builder: (ctx, setSt) {
+          final pickPlaceholder = Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(LucideIcons.imagePlus, color: context.tc.textSecondary, size: 32),
+              const SizedBox(height: 4),
+              Text('Chọn ảnh', style: TextStyle(color: context.tc.textSecondary, fontSize: 11)),
+            ],
+          );
+          final hasAnyPreview = pickedImageBytes != null ||
+              (!clearImage &&
+                  ((imageUrl != null && imageUrl!.trim().isNotEmpty) ||
+                      (base64Image != null && base64Image!.trim().isNotEmpty) ||
+                      existing?.assetPath != null));
+
+          return AlertDialog(
           backgroundColor: context.tc.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: Column(
@@ -168,56 +196,84 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Image picker
-                GestureDetector(
-                  onTap: () async {
-                    final img = await _pickAndEncodeImage();
-                    if (img != null) setSt(() => base64Image = img);
-                  },
-                  child: Container(
-                    width: 100, height: 100,
-                    decoration: BoxDecoration(
-                      color: context.tc.cardElevated,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: context.tc.border),
+                // Image picker (nén JPEG <=800px / <=80KB và tải lên Firebase Storage khi lưu)
+                Stack(
+                  children: [
+                    GestureDetector(
+                      onTap: saving
+                          ? null
+                          : () async {
+                              final bytes = await _pickAndCompressImage();
+                              if (bytes != null) {
+                                setSt(() {
+                                  pickedImageBytes = bytes;
+                                  clearImage = false;
+                                  uploadError = null;
+                                });
+                              }
+                            },
+                      child: Container(
+                        width: 100,
+                        height: 100,
+                        decoration: BoxDecoration(
+                          color: context.tc.cardElevated,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: context.tc.border),
+                        ),
+                        child: pickedImageBytes != null
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(11),
+                                child: Image.memory(pickedImageBytes!, fit: BoxFit.cover),
+                              )
+                            : (!clearImage && existing != null)
+                                ? ClipRRect(
+                                    borderRadius: BorderRadius.circular(11),
+                                    child: ProductImageView(
+                                      product: existing.copyWith(
+                                        imageUrl: imageUrl,
+                                        imageBase64: base64Image,
+                                      ),
+                                      width: 100,
+                                      height: 100,
+                                      placeholder: pickPlaceholder,
+                                    ),
+                                  )
+                                : pickPlaceholder,
+                      ),
                     ),
-                    child: base64Image != null
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(11),
-                          child: _buildCachedBase64Image(
-                            'edit_${existing?.id ?? 0}_${existing?.code ?? ''}',
-                            base64Image!,
-                            Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(LucideIcons.imagePlus, color: context.tc.textSecondary, size: 32),
-                                const SizedBox(height: 4),
-                                Text('Chọn ảnh', style: TextStyle(color: context.tc.textSecondary, fontSize: 11)),
-                              ],
+                    if (hasAnyPreview && !saving)
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: GestureDetector(
+                          onTap: () => setSt(() {
+                            pickedImageBytes = null;
+                            imageUrl = null;
+                            base64Image = null;
+                            clearImage = true;
+                            uploadError = null;
+                          }),
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            decoration: const BoxDecoration(
+                              color: Colors.black54,
+                              shape: BoxShape.circle,
                             ),
+                            child: const Icon(LucideIcons.x, color: Colors.white, size: 14),
                           ),
-                        )
-                      : (existing?.assetPath != null
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(11),
-                              child: Image.asset(existing!.assetPath!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(LucideIcons.imagePlus, color: context.tc.textSecondary, size: 32),
-                                  const SizedBox(height: 4),
-                                  Text('Chọn ảnh', style: TextStyle(color: context.tc.textSecondary, fontSize: 11)),
-                                ],
-                              )))
-                          : Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(LucideIcons.imagePlus, color: context.tc.textSecondary, size: 32),
-                                const SizedBox(height: 4),
-                                Text('Chọn ảnh', style: TextStyle(color: context.tc.textSecondary, fontSize: 11)),
-                              ],
-                            )),
-                  ),
+                        ),
+                      ),
+                  ],
                 ),
+                if (uploadError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    uploadError!,
+                    style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
                 const SizedBox(height: 16),
                 TextField(
                   controller: codeCtrl,
@@ -298,54 +354,96 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx),
-              child: Text('Hủy', style: GoogleFonts.beVietnamPro(color: context.tc.textSecondary))),
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: Text('Hủy', style: GoogleFonts.beVietnamPro(color: context.tc.textSecondary)),
+            ),
             ElevatedButton(
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty || priceCtrl.text.trim().isEmpty) return;
-                final costParsed = parseMoneyInput(costPriceCtrl.text);
-                final baseProd = existing ?? ProductModel(
-                  name: nameCtrl.text.trim(),
-                  code: codeCtrl.text.trim(),
-                  price: parseMoneyInput(priceCtrl.text) ?? 0,
-                  unit: unitCtrl.text.trim().isEmpty ? 'phần' : unitCtrl.text.trim(),
-                  category: selectedCat.isEmpty ? 'Món khác' : selectedCat,
-                  isTopping: isTopping,
-                );
-                final product = baseProd.copyWith(
-                  name: nameCtrl.text.trim(),
-                  code: codeCtrl.text.trim(),
-                  price: parseMoneyInput(priceCtrl.text) ?? 0,
-                  costPrice: costParsed,
-                  unit: unitCtrl.text.trim().isEmpty ? 'phần' : unitCtrl.text.trim(),
-                  category: selectedCat.isEmpty ? 'Món khác' : selectedCat,
-                  imageBase64: base64Image,
-                  imageResourceName: base64Image == null ? existing?.imageResourceName : null,
-                  isAvailable: existing?.isAvailable ?? true,
-                  isTopping: isTopping,
-                  // Chỉ người có quyền quản lý danh mục mới đổi phần gắn note/topping
-                  noteGroupIds: canCatalog ? noteIds : null,
-                  toppingGroupIds: canCatalog ? toppingIds : null,
-                  clearNoteGroupIds: canCatalog && noteIds == null,
-                  clearToppingGroupIds: canCatalog && toppingIds == null,
-                );
-                await _fb.saveProduct(product, storeCode: _selectedStoreCode);
-                await _fb.logAction(AuditLogModel(
-                  action: existing == null ? 'ADD_PRODUCT' : 'EDIT_PRODUCT',
-                  username: _auth.currentUser?.username ?? '',
-                  userFullName: _auth.currentUser?.fullName ?? 'Quản Lý',
-                  userRole: _auth.currentUser?.roleId ?? 'ROLE_STAFF',
-                  targetType: 'PRODUCT',
-                  timestamp: DateTime.now().millisecondsSinceEpoch,
-                  details: '${existing == null ? "Thêm" : "Sửa"} sản phẩm [$_selectedStoreCode]: ${product.name} (SKU: ${product.code}, giá vốn: ${product.costPrice ?? 0}đ)',
-                  targetId: product.name,
-                ));
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: Text(existing == null ? 'Thêm' : 'Lưu'),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (nameCtrl.text.trim().isEmpty || priceCtrl.text.trim().isEmpty) return;
+                      setSt(() {
+                        saving = true;
+                        uploadError = null;
+                      });
+                      String? uploadedUrl;
+                      if (pickedImageBytes != null) {
+                        try {
+                          final hint = codeCtrl.text.trim().isNotEmpty ? codeCtrl.text.trim() : nameCtrl.text.trim();
+                          uploadedUrl = await ProductImageService.uploadProductImageBytes(
+                            bytes: pickedImageBytes!,
+                            storeCode: _selectedStoreCode,
+                            productHint: hint,
+                          );
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setSt(() {
+                              saving = false;
+                              uploadError = e.toString().replaceFirst('Exception: ', '');
+                            });
+                          }
+                          return;
+                        }
+                      }
+
+                      final costParsed = parseMoneyInput(costPriceCtrl.text);
+                      final baseProd = existing ?? ProductModel(
+                        name: nameCtrl.text.trim(),
+                        code: codeCtrl.text.trim(),
+                        price: parseMoneyInput(priceCtrl.text) ?? 0,
+                        unit: unitCtrl.text.trim().isEmpty ? 'phần' : unitCtrl.text.trim(),
+                        category: selectedCat.isEmpty ? 'Món khác' : selectedCat,
+                        isTopping: isTopping,
+                      );
+                      final product = baseProd.copyWith(
+                        name: nameCtrl.text.trim(),
+                        code: codeCtrl.text.trim(),
+                        price: parseMoneyInput(priceCtrl.text) ?? 0,
+                        costPrice: costParsed,
+                        unit: unitCtrl.text.trim().isEmpty ? 'phần' : unitCtrl.text.trim(),
+                        category: selectedCat.isEmpty ? 'Món khác' : selectedCat,
+                        imageUrl: pickedImageBytes != null ? uploadedUrl : imageUrl,
+                        imageBase64: pickedImageBytes != null ? null : base64Image,
+                        clearImageUrl: pickedImageBytes == null && clearImage,
+                        clearImageBase64: pickedImageBytes != null || clearImage,
+                        imageResourceName: (pickedImageBytes == null && !clearImage) ? existing?.imageResourceName : null,
+                        isAvailable: existing?.isAvailable ?? true,
+                        isTopping: isTopping,
+                        // Chỉ người có quyền quản lý danh mục mới đổi phần gắn note/topping
+                        noteGroupIds: canCatalog ? noteIds : null,
+                        toppingGroupIds: canCatalog ? toppingIds : null,
+                        clearNoteGroupIds: canCatalog && noteIds == null,
+                        clearToppingGroupIds: canCatalog && toppingIds == null,
+                      );
+                      try {
+                        await _fb.saveProduct(product, storeCode: _selectedStoreCode);
+                        await _fb.logAction(AuditLogModel(
+                          action: existing == null ? 'ADD_PRODUCT' : 'EDIT_PRODUCT',
+                          username: _auth.currentUser?.username ?? '',
+                          userFullName: _auth.currentUser?.fullName ?? 'Quản Lý',
+                          userRole: _auth.currentUser?.roleId ?? 'ROLE_STAFF',
+                          targetType: 'PRODUCT',
+                          timestamp: DateTime.now().millisecondsSinceEpoch,
+                          details: '${existing == null ? "Thêm" : "Sửa"} sản phẩm [$_selectedStoreCode]: ${product.name} (SKU: ${product.code}, giá vốn: ${product.costPrice ?? 0}đ)',
+                          targetId: product.name,
+                        ));
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setSt(() {
+                            saving = false;
+                            uploadError = e.toString().replaceFirst('Exception: ', '');
+                          });
+                        }
+                        return;
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+              child: Text(saving ? 'Đang lưu...' : (existing == null ? 'Thêm' : 'Lưu')),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
   }
@@ -678,17 +776,6 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
   }
 }
 
-Widget _buildCachedBase64Image(String itemKey, String rawBase64, Widget fallback) {
-  final bytes = Base64ImageCache.decode(itemKey, rawBase64);
-  if (bytes == null) return fallback;
-  return Image.memory(
-    bytes,
-    fit: BoxFit.cover,
-    gaplessPlayback: true,
-    errorBuilder: (_, __, ___) => fallback,
-  );
-}
-
 class _ProductItem extends StatelessWidget {
   final ProductModel product;
   final VoidCallback onEdit;
@@ -710,33 +797,21 @@ class _ProductItem extends StatelessWidget {
         color: Colors.transparent,
         child: Row(
           children: [
-            // Image
+            // Image Thumbnail
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: SizedBox(
-                width: 60, height: 60,
-                child: (product.imageBase64 != null && product.imageBase64!.isNotEmpty)
-                  ? _buildCachedBase64Image(
-                      '${product.id}_${product.code}_${product.name}',
-                      product.imageBase64!,
-                      Container(
-                        color: context.tc.cardElevated,
-                        child: Icon(LucideIcons.utensilsCrossed, color: context.tc.textHint),
-                      ),
-                    )
-                  : (product.assetPath != null
-                      ? Image.asset(
-                          product.assetPath!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            color: context.tc.cardElevated,
-                            child: Icon(LucideIcons.utensilsCrossed, color: context.tc.textHint),
-                          ),
-                        )
-                      : Container(
-                          color: context.tc.cardElevated,
-                          child: Icon(LucideIcons.utensilsCrossed, color: context.tc.textHint),
-                        )),
+                width: 60,
+                height: 60,
+                child: ProductImageView(
+                  product: product,
+                  width: 60,
+                  height: 60,
+                  placeholder: Container(
+                    color: context.tc.cardElevated,
+                    child: Icon(LucideIcons.utensilsCrossed, color: context.tc.textHint),
+                  ),
+                ),
               ),
             ),
             const SizedBox(width: 12),

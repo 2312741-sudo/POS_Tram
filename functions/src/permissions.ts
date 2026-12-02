@@ -259,3 +259,16 @@ export function resolveEmployeeCode(
 
   return { code: candidate };
 }
+
+/**
+ * Tài khoản được phép thêm/sửa thực đơn (bao gồm tải ảnh món lên Firebase Storage):
+ * - Đang hoạt động (`isActive !== false`)
+ * - Và là Chủ quán, Quản lý, hoặc được cấp quyền `EDIT_MENU` trong `customPermissions`.
+ */
+export function canCallerEditMenu(caller: UserProfile | null): boolean {
+  if (!caller || caller.isActive === false) return false;
+  if (isOwnerRole(caller.roleId, caller.isRootOwner) || isManagerRole(caller.roleId)) {
+    return true;
+  }
+  return Array.isArray(caller.customPermissions) && caller.customPermissions.includes("EDIT_MENU");
+}

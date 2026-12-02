@@ -9,6 +9,7 @@ class ProductModel {
   final int? costPrice;
   final String unit;
   final String category;
+  final String? imageUrl;
   final String? imageBase64;
   final String? imageResourceName;
   final bool isAvailable;
@@ -34,6 +35,7 @@ class ProductModel {
     this.costPrice,
     required this.unit,
     required this.category,
+    this.imageUrl,
     this.imageBase64,
     this.imageResourceName,
     this.isAvailable = true,
@@ -64,6 +66,7 @@ class ProductModel {
   }
 
   bool get hasImage =>
+      (imageUrl != null && imageUrl!.trim().isNotEmpty) ||
       (imageBase64 != null && imageBase64!.trim().isNotEmpty) ||
       (imageResourceName != null && imageResourceName!.trim().isNotEmpty);
 
@@ -133,6 +136,7 @@ class ProductModel {
         costPrice: _asInt(map['costPrice']),
         unit: map['unit']?.toString() ?? 'Phần',
         category: cat,
+        imageUrl: map['imageUrl']?.toString(),
         imageBase64: map['imageBase64']?.toString(),
         imageResourceName: map['imageResourceName']?.toString(),
         isAvailable: map['isAvailable'] != false,
@@ -159,6 +163,7 @@ class ProductModel {
     if (costPrice != null) 'costPrice': costPrice,
     'unit': unit,
     'category': category,
+    if (imageUrl != null && imageUrl!.trim().isNotEmpty) 'imageUrl': imageUrl!.trim(),
     'imageBase64': imageBase64,
     'imageResourceName': imageResourceName,
     'isAvailable': isAvailable,
@@ -181,6 +186,7 @@ class ProductModel {
     int? costPrice,
     String? unit,
     String? category,
+    String? imageUrl,
     String? imageBase64,
     String? imageResourceName,
     bool? isAvailable,
@@ -196,6 +202,8 @@ class ProductModel {
     List<String>? toppingGroupIds,
     bool clearNoteGroupIds = false,
     bool clearToppingGroupIds = false,
+    bool clearImageUrl = false,
+    bool clearImageBase64 = false,
   }) => ProductModel(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -204,7 +212,8 @@ class ProductModel {
     costPrice: costPrice ?? this.costPrice,
     unit: unit ?? this.unit,
     category: category ?? this.category,
-    imageBase64: imageBase64 ?? this.imageBase64,
+    imageUrl: clearImageUrl ? null : (imageUrl ?? this.imageUrl),
+    imageBase64: clearImageBase64 ? null : (imageBase64 ?? this.imageBase64),
     imageResourceName: imageResourceName ?? this.imageResourceName,
     isAvailable: isAvailable ?? this.isAvailable,
     soldOutAt: soldOutAt ?? this.soldOutAt,

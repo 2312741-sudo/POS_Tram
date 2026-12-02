@@ -19,7 +19,7 @@ import 'widgets/item_option_pickers.dart';
 import '../../core/utils/format_utils.dart';
 import '../cash_shift/cash_shift_dialog.dart';
 import '../../core/domain/product_availability.dart';
-import '../../core/utils/base64_image_cache.dart';
+import '../../core/widgets/product_image_view.dart';
 import '../kitchen/sold_out_actions.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -1190,21 +1190,14 @@ class _ProductListRow extends StatelessWidget {
                   child: SizedBox(
                     width: 58,
                     height: 58,
-                    child: (product.imageBase64 != null && product.imageBase64!.isNotEmpty)
-                        ? _buildBase64Image(context, '${product.id}_${product.code}_${product.name}', product.imageBase64!)
-                        : (product.assetPath != null
-                            ? Image.asset(
-                                product.assetPath!,
-                                fit: BoxFit.cover,
-                                width: 58,
-                                height: 58,
-                                errorBuilder: (_, __, ___) => Center(
-                                  child: Icon(LucideIcons.utensils, color: context.tc.primary, size: 28),
-                                ),
-                              )
-                            : Center(
-                                child: Icon(LucideIcons.utensils, color: context.tc.primary, size: 28),
-                              )),
+                    child: ProductImageView(
+                      product: product,
+                      width: 58,
+                      height: 58,
+                      placeholder: Center(
+                        child: Icon(LucideIcons.utensils, color: context.tc.primary, size: 28),
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 14),
@@ -1392,22 +1385,6 @@ class _ProductListRow extends StatelessWidget {
         label,
         style: TextStyle(color: textColor, fontSize: 10, fontWeight: FontWeight.bold),
       ),
-    );
-  }
-
-  Widget _buildBase64Image(BuildContext context, String itemKey, String base64) {
-    final fallback = Center(
-      child: Icon(LucideIcons.utensils, color: context.tc.primary, size: 28),
-    );
-    final bytes = Base64ImageCache.decode(itemKey, base64);
-    if (bytes == null) return fallback;
-    return Image.memory(
-      bytes,
-      fit: BoxFit.cover,
-      width: 58,
-      height: 58,
-      gaplessPlayback: true,
-      errorBuilder: (_, __, ___) => fallback,
     );
   }
 }

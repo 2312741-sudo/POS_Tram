@@ -163,6 +163,7 @@ export interface ProductItem {
   category: string;
   storeCode?: string;
   storeName?: string;
+  imageUrl?: string;
   imageBase64?: string;
   [key: string]: unknown;
 }

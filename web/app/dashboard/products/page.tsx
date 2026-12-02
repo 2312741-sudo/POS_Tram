@@ -1,5 +1,4 @@
 "use client";
-import Image from "next/image";
 import Link from "next/link";
 import { useState, useMemo, useEffect } from "react";
 import {
@@ -31,6 +30,7 @@ import { isProductAvailable, soldOutNote } from "@/lib/product-availability";
 import { writeSoldOut } from "@/lib/product-availability-run";
 import CopyMenuDialog from "./copy-menu-dialog";
 import { errorMessage } from "@/lib/errors";
+import { resolveProductImageSrc, uploadProductImageWeb } from "@/lib/product-image";
 import { saveToppingGroup, useItemCatalog } from "@/lib/note-catalog";
 import { syncCategoryToppingGroup } from "@/lib/category-topping-sync";
 import { canManageNoteCatalog } from "@/lib/note-catalog-access";
@@ -50,6 +50,7 @@ interface ProductFormData {
   costPrice: string;
   unit: string;
   category: string;
+  imageUrl: string;
   imageBase64: string;
   storeCode: string;
   isTopping: boolean;
@@ -65,6 +66,7 @@ const emptyProductForm: ProductFormData = {
   costPrice: "",
   unit: "",
   category: "",
+  imageUrl: "",
   imageBase64: "",
   storeCode: "",
   isTopping: false,
@@ -160,9 +162,17 @@ export default function ProductsPage() {
   const [showProductModal, setShowProductModal] = useState(false);
   const [editProductId, setEditProductId] = useState<string | null>(null);
   const [productForm, setProductForm] = useState<ProductFormData>(emptyProductForm);
+  const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState("");
   const [productSaving, setProductSaving] = useState(false);
   const [deleteProductTarget, setDeleteProductTarget] = useState<ProductItem | null>(null);
   const [productError, setProductError] = useState("");
+
+  useEffect(() => {
+    return () => {
+      if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
+    };
+  }, [pendingPreviewUrl]);
 
   // Category tab & modal state
   const [categorySearch, setCategorySearch] = useState("");
@@ -255,6 +265,8 @@ export default function ProductsPage() {
   // Open Product Modal
   const openAddProduct = () => {
     setEditProductId(null);
+    setPendingImageFile(null);
+    setPendingPreviewUrl("");
     setProductForm({
       ...emptyProductForm,
       code: generateProductCode(),
@@ -268,6 +280,8 @@ export default function ProductsPage() {
 
   const openEditProduct = (p: ProductItem) => {
     setEditProductId(String(p.id));
+    setPendingImageFile(null);
+    setPendingPreviewUrl("");
     setProductForm({
       code: p.code || p.productCode || "",
       name: p.name,
@@ -275,6 +289,7 @@ export default function ProductsPage() {
       costPrice: p.costPrice != null ? String(p.costPrice) : "",
       unit: p.unit || "",
       category: p.category || "",
+      imageUrl: p.imageUrl || "",
       imageBase64: p.imageBase64 || "",
       storeCode: p.storeCode || (currentStoreCode !== "ALL" ? currentStoreCode : ""),
       isTopping: Boolean(p.isTopping || p.category?.toLowerCase() === "topping"),
@@ -288,22 +303,21 @@ export default function ProductsPage() {
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        setProductError("Kích thước ảnh quá lớn, vui lòng chọn ảnh < 2MB");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setProductForm((f) => ({ ...f, imageBase64: reader.result as string }));
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setProductError("Kích thước ảnh quá lớn, vui lòng chọn ảnh < 10MB");
+      return;
     }
+    setPendingImageFile(file);
+    setPendingPreviewUrl(URL.createObjectURL(file));
+    setProductError("");
   };
 
   const closeProductModal = () => {
     setShowProductModal(false);
     setEditProductId(null);
+    setPendingImageFile(null);
+    setPendingPreviewUrl("");
     setProductForm(emptyProductForm);
     setProductError("");
     setQuickAddCatOpen(false);
@@ -328,6 +342,13 @@ export default function ProductsPage() {
     try {
       const targetStore =
         resolveWriteStoreCode(productForm.storeCode || currentStoreCode);
+      let nextImageUrl = productForm.imageUrl;
+      let nextImageBase64 = productForm.imageBase64;
+      if (pendingImageFile) {
+        const hint = productForm.code.trim() || productForm.name.trim();
+        nextImageUrl = await uploadProductImageWeb(pendingImageFile, targetStore, hint);
+        nextImageBase64 = "";
+      }
       const res = await saveProduct(
         {
           id: editProductId || undefined,
@@ -337,7 +358,8 @@ export default function ProductsPage() {
           costPrice: costPriceNum,
           unit: productForm.unit.trim(),
           category: productForm.category.trim(),
-          imageBase64: productForm.imageBase64,
+          imageUrl: nextImageUrl,
+          imageBase64: nextImageBase64,
           isTopping: productForm.isTopping,
           // Chỉ người có quyền quản lý danh mục mới đổi phần gắn; null = quay về kế thừa nhóm món
           ...(allowCatalog ? { noteGroupIds: productForm.noteGroupIds ?? null, toppingGroupIds: productForm.toppingGroupIds ?? null } : {}),
@@ -1040,13 +1062,18 @@ export default function ProductsPage() {
                       </td>
                       <td>
                         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                          {p.imageBase64 ? (
-                            <Image
-                              src={p.imageBase64}
+                          {resolveProductImageSrc(p) ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={resolveProductImageSrc(p)}
                               alt={p.name}
                               width={38}
                               height={38}
-                              unoptimized
+                              loading="lazy"
+                              onError={(e) => {
+                                const el = e.currentTarget;
+                                if (p.imageBase64 && el.src !== p.imageBase64) el.src = p.imageBase64;
+                              }}
                               style={{ width: "38px", height: "38px", borderRadius: "8px", objectFit: "cover" }}
                             />
                           ) : (
@@ -1727,15 +1754,30 @@ export default function ProductsPage() {
                     position: "relative",
                   }}
                 >
-                  {productForm.imageBase64 ? (
-                    <Image src={productForm.imageBase64} alt="Ảnh xem trước" fill unoptimized style={{ objectFit: "cover" }} />
+                  {pendingPreviewUrl || resolveProductImageSrc(productForm) ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={pendingPreviewUrl || resolveProductImageSrc(productForm)}
+                      alt="Ảnh xem trước"
+                      onError={(e) => {
+                        const el = e.currentTarget;
+                        if (productForm.imageBase64 && el.src !== productForm.imageBase64) {
+                          el.src = productForm.imageBase64;
+                        }
+                      }}
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    />
                   ) : (
                     <UtensilsCrossed size={32} />
                   )}
-                  {productForm.imageBase64 && (
+                  {(pendingPreviewUrl || resolveProductImageSrc(productForm)) && (
                     <button
                       type="button"
-                      onClick={() => setProductForm((f) => ({ ...f, imageBase64: "" }))}
+                      onClick={() => {
+                        setPendingImageFile(null);
+                        setPendingPreviewUrl("");
+                        setProductForm((f) => ({ ...f, imageUrl: "", imageBase64: "" }));
+                      }}
                       style={{
                         position: "absolute",
                         top: "4px",

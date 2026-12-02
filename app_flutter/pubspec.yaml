@@ -39,6 +39,7 @@ dependencies:
   # Image
   image_picker: ^1.1.2
   cached_network_image: ^3.3.1
+  image: ^4.3.0
 
   # Utils
   intl: ^0.20.2

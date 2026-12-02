@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { db } from "@/lib/firebase";
 import { ref, onValue, push, set } from "firebase/database";
+import { resolveProductImageSrc } from "@/lib/product-image";
 import {
   UtensilsCrossed,
   Bell,
@@ -32,6 +33,7 @@ interface ProductItem {
   price: number;
   unit?: string;
   category: string;
+  imageUrl?: string;
   imageBase64?: string;
   imageResourceName?: string;
   isAvailable?: boolean;
@@ -843,11 +845,15 @@ function OrderContent() {
                         border: "1px solid #ECE5D8",
                       }}
                     >
-                      {p.imageBase64 ? (
+                      {resolveProductImageSrc(p) ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
-                          src={p.imageBase64}
+                          src={resolveProductImageSrc(p)}
                           alt={p.name}
+                          onError={(e) => {
+                            const el = e.currentTarget;
+                            if (p.imageBase64 && el.src !== p.imageBase64) el.src = p.imageBase64;
+                          }}
                           style={{ width: "100%", height: "100%", objectFit: "cover" }}
                           loading="lazy"
                         />
@@ -1091,9 +1097,19 @@ function OrderContent() {
                     border: "1px solid #ECE5D8",
                   }}
                 >
-                  {selectedProduct.imageBase64 ? (
+                  {resolveProductImageSrc(selectedProduct) ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
-                    <img src={selectedProduct.imageBase64} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                    <img
+                      src={resolveProductImageSrc(selectedProduct)}
+                      alt=""
+                      onError={(e) => {
+                        const el = e.currentTarget;
+                        if (selectedProduct.imageBase64 && el.src !== selectedProduct.imageBase64) {
+                          el.src = selectedProduct.imageBase64;
+                        }
+                      }}
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    />
                   ) : (
                     <Coffee size={24} color="#7E2930" />
                   )}

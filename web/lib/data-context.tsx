@@ -211,6 +211,7 @@ export interface ProductItem {
   costPrice?: number;
   unit: string;
   category: string;
+  imageUrl?: string;
   imageBase64?: string;
   isTopping?: boolean;
   /** Size → phụ thu, VD { S: 0, M: 5000 } */
@@ -396,7 +397,7 @@ interface DashboardContextType {
   /** Đánh dấu bàn đã in phiếu tạm tính (prePrintedAt/prePrintedBy) */
   markTablePrePrinted: (table: TableItem, username?: string) => Promise<{ success: boolean; error?: string }>;
   saveProduct: (
-    productData: { id?: string; name: string; code?: string; price: number; costPrice?: number; unit?: string; category?: string; imageBase64?: string; isTopping?: boolean; noteGroupIds?: string[] | null; toppingGroupIds?: string[] | null },
+    productData: { id?: string; name: string; code?: string; price: number; costPrice?: number; unit?: string; category?: string; imageUrl?: string; imageBase64?: string; isTopping?: boolean; noteGroupIds?: string[] | null; toppingGroupIds?: string[] | null },
     storeCode?: string
   ) => Promise<{ success: boolean; error?: string }>;
   deleteProduct: (productId: string, storeCode?: string) => Promise<{ success: boolean; error?: string }>;
@@ -2063,7 +2064,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
 
   const saveProduct = useCallback(
     async (
-      productData: { id?: string; name: string; code?: string; price: number; costPrice?: number; unit?: string; category?: string; imageBase64?: string; isTopping?: boolean; noteGroupIds?: string[] | null; toppingGroupIds?: string[] | null },
+      productData: { id?: string; name: string; code?: string; price: number; costPrice?: number; unit?: string; category?: string; imageUrl?: string; imageBase64?: string; isTopping?: boolean; noteGroupIds?: string[] | null; toppingGroupIds?: string[] | null },
       storeCode?: string
     ) => {
       try {
@@ -2080,8 +2081,11 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
         // Gắn danh mục note/topping: undefined = không đụng; null = xóa trường (kế thừa nhóm món); mảng rỗng = "không có"
         if (productData.noteGroupIds !== undefined) payload.noteGroupIds = encodeGroupIds(productData.noteGroupIds);
         if (productData.toppingGroupIds !== undefined) payload.toppingGroupIds = encodeGroupIds(productData.toppingGroupIds);
+        if (productData.imageUrl !== undefined) {
+          payload.imageUrl = productData.imageUrl.trim() || null;
+        }
         if (productData.imageBase64 !== undefined) {
-          payload.imageBase64 = productData.imageBase64;
+          payload.imageBase64 = productData.imageBase64.trim() || null;
         }
 
         // Mỗi món phải có id SỐ riêng: app lưu productId theo id số; món thiếu id bị coi là 0 và dùng chung

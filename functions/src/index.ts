@@ -1,6 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onValueCreated, onValueWritten } from "firebase-functions/v2/database";
 import { findDuplicateTarget, mergedProduct } from "./productDedupeLogic";
+import { buildMenuEditStoresMap } from "./storageClaims";
 import { defineString } from "firebase-functions/params";
 import * as admin from "firebase-admin";
 import { ASSIGNABLE_ROLES, buildAssignedProfile, canAssignAcrossStores, countIndexedStores, isAssignableRole, shouldDisableAuthAccount } from "./multiStore";
@@ -838,3 +839,39 @@ export const productDedupe = onValueCreated(
     });
   }
 );
+
+/**
+ * Đồng bộ custom claim `menuEditStores` cho tài khoản đang đăng nhập từ RTDB `userIndex/{uid}` + `users/{uid}`,
+ * để Storage Rules kiểm tra chính xác quyền sửa thực đơn theo từng chi nhánh.
+ */
+export const syncStoragePermissions = onCall({ region: FUNCTION_REGION }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Yêu cầu đăng nhập trước khi đồng bộ quyền lưu trữ.");
+  }
+
+  const indexSnap = await db.ref(`userIndex/${uid}`).get();
+  const indexVal = indexSnap.exists() ? (indexSnap.val() as Record<string, unknown>) : {};
+  const storeCodes = Object.entries(indexVal)
+    .filter(([, enabled]) => enabled === true)
+    .map(([code]) => code.trim())
+    .filter(Boolean);
+
+  const profilesByStore: Record<string, UserProfile | null> = {};
+  await Promise.all(
+    storeCodes.map(async (code) => {
+      const snap = await db.ref(`stores/${code}/users/${uid}`).get();
+      profilesByStore[code] = snap.exists() ? (snap.val() as UserProfile) : null;
+    }),
+  );
+
+  const menuEditStores = buildMenuEditStoresMap(profilesByStore);
+  const userRecord = await auth.getUser(uid);
+  const existingClaims = (userRecord.customClaims ?? {}) as Record<string, unknown>;
+  await auth.setCustomUserClaims(uid, {
+    ...existingClaims,
+    menuEditStores,
+  });
+
+  return { ok: true, menuEditStores };
+});
