@@ -291,8 +291,6 @@ class _OverviewTabState extends State<OverviewTab> {
     final sortedProds = prodMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     _cachedTodayPaidBills = todayPaid;
     _cachedTodayRevenue = todayRev;
-    debugPrint('[DIAG overview] day=$dayKey bills=${_bills.length} todayPaid=${todayPaid.length} rev=$todayRev '
-        'loading=$_loading');
     _cachedTodayDiscounts = todayDisc;
     _cachedTopProductsToday = Map.fromEntries(sortedProds.take(5));
     _cachedSevenDayTrend = List.generate(7, (i) => {

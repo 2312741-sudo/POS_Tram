@@ -2,7 +2,6 @@
 import '../../core/domain/shift_scope.dart';
 import '../../core/domain/customer_search.dart';
 import 'dart:async';
-import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart' hide FirebaseService;
@@ -155,16 +154,7 @@ class FirebaseService {
   String? _dayStartCode;
   static const String _dayStartPrefPrefix = 'business_day_start_';
 
-  static bool _diagBizDayHooked = false;
-
   void _watchBusinessDayStart() {
-    if (!_diagBizDayHooked) {
-      _diagBizDayHooked = true;
-      BusinessDay.addStartMinutesListener((m) {
-        final frames = StackTrace.current.toString().split('\n').skip(2).take(3).join(' | ');
-        debugPrint('[DIAG bizday] -> $m by $frames');
-      });
-    }
     final code = _currentStoreCode;
     if (code.isEmpty || (_dayStartCode == code && _dayStartSub != null)) return;
     _dayStartSub?.cancel();
@@ -183,7 +173,6 @@ class FirebaseService {
         if (_dayStartCode != code) return;
         gotLive = true;
         final mins = BusinessDay.normalize(ev.snapshot.value);
-        debugPrint('[DIAG bizday] live $code raw=${ev.snapshot.value}');
         BusinessDay.startMinutes = mins;
         unawaited(SharedPreferences.getInstance()
             .then((p) => p.setInt('$_dayStartPrefPrefix$code', mins))
