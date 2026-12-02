@@ -188,6 +188,11 @@ class ReportRepository {
         map['defaultVatRate'] = 0.0;
         storeInfoRef.update({'defaultVatRate': 0.0}).catchError((_) {});
       }
+      // Bản đọc CÓ trường giờ bắt đầu ngày → nạp luôn (nguồn phụ, phòng listener riêng về chậm khi mạng nghẽn);
+      // bản THIẾU trường (có thể là bản lưu tạm thiếu) thì không đụng.
+      if (map.containsKey('businessDayStartMinute') && code == _currentStoreCode) {
+        BusinessDay.startMinutes = BusinessDay.normalize(map['businessDayStartMinute']);
+      }
       final info = await _withChainLoyalty(StoreInfoModel.fromMap(map, code));
       _lastGoodInfo[code] = info;
       return info;

@@ -58,6 +58,12 @@ class _OverviewTabState extends State<OverviewTab> {
   bool _loading = true;
   int _pastFetchSeq = 0;
   String? _pastLoadedDayKey;
+  // Đang tải / vừa lỗi cho khóa ngày nào: build() gọi _ensureMetricsCache rất thường xuyên (mỗi lần bàn / hóa đơn
+  // cập nhật) — trước đây MỖI lần đó lại mở thêm 1 lượt tải 6 ngày khi lượt trước chưa xong / bị lỗi → hàng chục lượt
+  // tải chồng nhau làm nghẽn mạng, app đứng, sơ đồ bàn không mở được.
+  String? _pastInFlightKey;
+  String? _pastFailedKey;
+  DateTime? _pastFailedAt;
   Timer? _safetyTimer;
   StreamSubscription<List<BillModel>>? _billsSub;
   StreamSubscription<List<TableModel>>? _tablesSub;
@@ -184,6 +190,7 @@ class _OverviewTabState extends State<OverviewTab> {
       return;
     }
     final seq = ++_pastFetchSeq;
+    _pastInFlightKey = dayKey;
     // Ưu tiên số HÔM NAY: chờ luồng hóa đơn hôm nay về (tối đa 3 giây) rồi mới tải 6 ngày trước cho biểu đồ
     for (var i = 0; i < 30 && _loading && mounted && !forceRefresh; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -204,7 +211,24 @@ class _OverviewTabState extends State<OverviewTab> {
         _pastLoadedDayKey = dayKey;
         _pastSixDaysSummaries = summaries;
       });
-    } catch (_) {}
+    } catch (_) {
+      // Lỗi (mạng chậm…): giữ số đang có, không tự thử lại liên tục — chờ 60 giây hoặc kéo làm mới
+      if (seq == _pastFetchSeq) {
+        _pastFailedKey = dayKey;
+        _pastFailedAt = DateTime.now();
+      }
+    } finally {
+      if (seq == _pastFetchSeq) _pastInFlightKey = null;
+    }
+  }
+
+  bool _shouldAutoLoadPast(String dayKey) {
+    if (_pastLoadedDayKey == dayKey || _pastInFlightKey == dayKey) return false;
+    final failedAt = _pastFailedAt;
+    if (_pastFailedKey == dayKey && failedAt != null && DateTime.now().difference(failedAt).inSeconds < 60) {
+      return false;
+    }
+    return true;
   }
 
   void _ensureMetricsCache() {
@@ -225,7 +249,8 @@ class _OverviewTabState extends State<OverviewTab> {
     _memoAuditLogs = _auditLogs;
     _memoDayKey = dayKey;
 
-    if (_pastLoadedDayKey != dayKey) {
+    if (_shouldAutoLoadPast(dayKey)) {
+      _pastInFlightKey = dayKey; // chặn ngay các lần build kế tiếp trước khi microtask chạy
       Future<void>.microtask(() => _loadPastSixDaysSummaries());
     }
 
