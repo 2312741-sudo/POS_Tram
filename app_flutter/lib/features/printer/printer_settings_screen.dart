@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme/app_theme.dart';
+import '../../widgets/clear_cache_section.dart';
 import '../../widgets/theme_mode_selector.dart';
 import '../../core/printer/bluetooth_printer_service.dart';
 import '../../core/printer/print_queue_service.dart';
@@ -531,6 +532,10 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
 
             // 7. Giao diện thiết bị (Sáng / Tối / Theo hệ thống)
             const ThemeModeCard(),
+            const SizedBox(height: 16),
+
+            // 8. Bộ nhớ tạm (chỉ Chủ / Quản lý, chỉ bấm khi có mạng)
+            const ClearCacheSection(),
             const SizedBox(height: 24),
           ],
         ),

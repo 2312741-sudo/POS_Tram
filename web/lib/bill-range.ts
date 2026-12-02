@@ -1,5 +1,6 @@
 import { endAt, get, orderByChild, query, ref, startAt, type Database } from "firebase/database";
 import { sanitizeHistoryOrder } from "./bill-sanitize";
+import { invalidateDailySalesCache } from "./daily-sales-cache";
 import {
   businessDateOf,
   businessDayRange,
@@ -52,6 +53,7 @@ export function invalidateRangeBillsCache(storeCode?: string): void {
     }
     legacyProbeCache.delete(storeCode);
   }
+  invalidateDailySalesCache(storeCode);
   for (const cb of Array.from(invalidationListeners)) {
     try {
       cb();

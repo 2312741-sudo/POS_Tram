@@ -14,6 +14,8 @@ import '../../../data/services/firebase_service.dart';
 import '../../cash_shift/cash_shift_dialog.dart';
 import '../../reports/reports_hub_screen.dart';
 import '../../../core/domain/business_day.dart';
+import '../../../core/reports/daily_sales_cache.dart';
+import '../../../core/reports/report_date_utils.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/reports/topping_split.dart';
 
@@ -49,7 +51,7 @@ class _OverviewTabState extends State<OverviewTab> {
   final _fb = FirebaseService();
 
   List<BillModel> _bills = [];
-  List<BillModel> _pastSixDaysBills = const [];
+  List<DailySalesSummary> _pastSixDaysSummaries = const [];
   List<TableModel> _tables = [];
   List<OnlineOrderModel> _onlineOrders = [];
   List<AuditLogModel> _auditLogs = [];
@@ -64,7 +66,7 @@ class _OverviewTabState extends State<OverviewTab> {
 
   // Memoization cache để build() không tính lại nhiều lần khi dữ liệu không đổi
   List<BillModel>? _memoBills;
-  List<BillModel>? _memoPastBills;
+  List<DailySalesSummary>? _memoPastSummaries;
   List<TableModel>? _memoTables;
   List<OnlineOrderModel>? _memoOnlineOrders;
   List<AuditLogModel>? _memoAuditLogs;
@@ -84,7 +86,7 @@ class _OverviewTabState extends State<OverviewTab> {
     super.initState();
     _syncFromShared();
     _loadData();
-    _loadPastSixDaysBills();
+    _loadPastSixDaysSummaries();
   }
 
   void _syncFromShared() {
@@ -171,19 +173,19 @@ class _OverviewTabState extends State<OverviewTab> {
     }
   }
 
-  Future<void> _loadPastSixDaysBills({bool forceRefresh = false}) async {
+  Future<void> _loadPastSixDaysSummaries({bool forceRefresh = false}) async {
     final now = BusinessDay.now();
     final today = DateTime(now.year, now.month, now.day);
     final sixDaysAgo = today.subtract(const Duration(days: 6));
     final yesterday = today.subtract(const Duration(days: 1));
     final dayKey =
         '${AuthService().currentStoreCode}|${BusinessDay.dateOf(DateTime.now().millisecondsSinceEpoch, BusinessDay.startMinutes)}|${BusinessDay.startMinutes}';
-    if (!forceRefresh && _pastLoadedDayKey == dayKey && _pastSixDaysBills.isNotEmpty) {
+    if (!forceRefresh && _pastLoadedDayKey == dayKey && _pastSixDaysSummaries.isNotEmpty) {
       return;
     }
     final seq = ++_pastFetchSeq;
     try {
-      final past = await _fb.getStoreBills(
+      final summaries = await _fb.getDailySalesRange(
         startDate: sixDaysAgo,
         endDate: yesterday,
         forceRefresh: forceRefresh,
@@ -191,7 +193,7 @@ class _OverviewTabState extends State<OverviewTab> {
       if (!mounted || seq != _pastFetchSeq) return;
       setState(() {
         _pastLoadedDayKey = dayKey;
-        _pastSixDaysBills = _fb.scopeVisibleBills(past);
+        _pastSixDaysSummaries = summaries;
       });
     } catch (_) {}
   }
@@ -200,7 +202,7 @@ class _OverviewTabState extends State<OverviewTab> {
     final dayKey =
         '${AuthService().currentStoreCode}|${BusinessDay.dateOf(DateTime.now().millisecondsSinceEpoch, BusinessDay.startMinutes)}|${BusinessDay.startMinutes}';
     if (identical(_memoBills, _bills) &&
-        identical(_memoPastBills, _pastSixDaysBills) &&
+        identical(_memoPastSummaries, _pastSixDaysSummaries) &&
         identical(_memoTables, _tables) &&
         identical(_memoOnlineOrders, _onlineOrders) &&
         identical(_memoAuditLogs, _auditLogs) &&
@@ -208,14 +210,14 @@ class _OverviewTabState extends State<OverviewTab> {
       return;
     }
     _memoBills = _bills;
-    _memoPastBills = _pastSixDaysBills;
+    _memoPastSummaries = _pastSixDaysSummaries;
     _memoTables = _tables;
     _memoOnlineOrders = _onlineOrders;
     _memoAuditLogs = _auditLogs;
     _memoDayKey = dayKey;
 
     if (_pastLoadedDayKey != dayKey) {
-      Future<void>.microtask(() => _loadPastSixDaysBills());
+      Future<void>.microtask(() => _loadPastSixDaysSummaries());
     }
 
     final now = BusinessDay.now();
@@ -224,19 +226,13 @@ class _OverviewTabState extends State<OverviewTab> {
     int todayDisc = 0;
     final prodMap = <String, int>{};
 
-    // Chuẩn bị 7 ngày gần nhất: 6 ngày trước (từ _pastSixDaysBills) + hôm nay realtime (từ _bills)
+    // Chuẩn bị 7 ngày gần nhất: 6 ngày trước (từ _pastSixDaysSummaries) + hôm nay realtime (từ _bills)
     final trendDays = List<DateTime>.generate(7, (i) => now.subtract(Duration(days: 6 - i)));
-    final trendRevs = List<int>.filled(7, 0);
+    final pastByYmd = <String, DailySalesSummary>{
+      for (final s in _pastSixDaysSummaries) s.ymd: s,
+    };
 
-    final combinedById = <String, BillModel>{};
-    for (final b in _pastSixDaysBills) {
-      combinedById[b.id] = b;
-    }
     for (final b in _bills) {
-      combinedById[b.id] = b;
-    }
-
-    for (final b in combinedById.values) {
       if (b.status != 'PAID') continue;
       final dt = DateTime.fromMillisecondsSinceEpoch(b.businessTimeMs);
       if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
@@ -250,13 +246,13 @@ class _OverviewTabState extends State<OverviewTab> {
           }
         }
       }
-      for (int i = 0; i < 7; i++) {
-        final td = trendDays[i];
-        if (dt.year == td.year && dt.month == td.month && dt.day == td.day) {
-          trendRevs[i] += b.finalAmount;
-        }
-      }
     }
+
+    final trendRevs = List<int>.generate(7, (i) {
+      if (i == 6) return todayRev;
+      final ymd = ReportDateUtils.formatYmd(trendDays[i]);
+      return pastByYmd[ymd]?.netRevenue ?? 0;
+    });
 
     final sortedProds = prodMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     _cachedTodayPaidBills = todayPaid;
@@ -358,7 +354,7 @@ class _OverviewTabState extends State<OverviewTab> {
     return RefreshIndicator(
       color: context.tc.primary,
       onRefresh: () async {
-        await _loadPastSixDaysBills(forceRefresh: true);
+        await _loadPastSixDaysSummaries(forceRefresh: true);
         if (widget.onRefresh != null) {
           await widget.onRefresh!();
         } else {

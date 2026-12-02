@@ -35,6 +35,7 @@ class OrderRepository {
   final Future<void> Function(AuditLogModel log) _logAction;
   /// Hủy / xóa hóa đơn đã thanh toán → trừ ở ca đã thu tiền (ReportRepository.reverseBillFromShift), trả mô tả
   final Future<String> Function(BillModel bill)? _onReverseBillShift;
+  final void Function(String storeCode)? _onBillsMutated;
 
   OrderRepository({
     required DatabaseReference Function() getRoot,
@@ -48,6 +49,7 @@ class OrderRepository {
     required TodayBillsStore todayBillsStore,
     required Future<void> Function(AuditLogModel log) logAction,
     Future<String> Function(BillModel bill)? onReverseBillShift,
+    void Function(String storeCode)? onBillsMutated,
   })  : _getRoot = getRoot,
         _getCurrentStoreCode = getCurrentStoreCode,
         _getTablesRef = getTablesRef,
@@ -58,7 +60,8 @@ class OrderRepository {
         _getOnlineOrdersRef = getOnlineOrdersRef,
         _todayBillsStore = todayBillsStore,
         _logAction = logAction,
-        _onReverseBillShift = onReverseBillShift;
+        _onReverseBillShift = onReverseBillShift,
+        _onBillsMutated = onBillsMutated;
 
   DatabaseReference get _root => _getRoot();
   String get _currentStoreCode => _getCurrentStoreCode();
@@ -1889,6 +1892,7 @@ class OrderRepository {
       }),
       'hủy hóa đơn bàn ${table.name}',
     );
+    _onBillsMutated?.call(storeCode);
     table.clearTable();
     _rememberClosed(cleared);
     _tryRemoveInactiveSplitTable(cleared);
@@ -1958,6 +1962,7 @@ class OrderRepository {
         }),
         'hủy hóa đơn ${bill.billCode}',
       );
+      _onBillsMutated?.call(storeCode);
     } catch (_) {
       bill.status = previousStatus;
       bill.actionLogs = previousLogs;
@@ -2008,6 +2013,7 @@ class OrderRepository {
       }),
       'xóa hóa đơn ${bill.billCode}',
     );
+    _onBillsMutated?.call(_currentStoreCode);
 
     String shiftNote = '';
     if (bill.status == 'PAID' && _onReverseBillShift != null) {

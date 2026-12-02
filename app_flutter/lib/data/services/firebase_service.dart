@@ -20,6 +20,7 @@ import '../../core/domain/order_integrity.dart' show StockRetryPlanner;
 import '../../core/domain/item_options.dart';
 import '../../core/domain/menu_copy.dart';
 import '../../core/domain/zone_plan.dart';
+import '../../core/reports/daily_sales_cache.dart';
 
 export '../repositories/seed_data.dart';
 export '../repositories/auth_repository.dart';
@@ -62,6 +63,7 @@ class FirebaseService {
       todayBillsStore: _todayBillsStore,
       logAction: (log) => _reportRepo.logAction(log),
       onReverseBillShift: (bill) => _reportRepo.reverseBillFromShift(bill),
+      onBillsMutated: (code) => unawaited(_reportRepo.invalidateDailySalesCache(storeCode: code)),
     );
   }
 
@@ -686,6 +688,23 @@ class FirebaseService {
         endDate: endDate,
         forceRefresh: forceRefresh,
       );
+
+  Future<List<DailySalesSummary>> getDailySalesRange({
+    String? storeCode,
+    required DateTime startDate,
+    required DateTime endDate,
+    bool forceRefresh = false,
+  }) =>
+      _reportRepo.getDailySalesRange(
+        storeCode: storeCode,
+        startDate: startDate,
+        endDate: endDate,
+        forceRefresh: forceRefresh,
+        billFilter: scopeVisibleBills,
+      );
+
+  Future<void> invalidateDailySalesCache({String? storeCode}) =>
+      _reportRepo.invalidateDailySalesCache(storeCode: storeCode);
 
   Future<List<CashShiftModel>> getCashShiftsInRange({
     String? storeCode,

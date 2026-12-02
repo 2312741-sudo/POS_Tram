@@ -9,6 +9,7 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/theme_mode_controller.dart';
 import 'core/router/app_router.dart';
 import 'core/services/auth_service.dart';
+import 'core/services/local_cache_reset_service.dart';
 import 'core/reports/report_export_service.dart';
 import 'data/services/firebase_service.dart';
 import 'widgets/offline_banner.dart';
@@ -18,6 +19,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Xóa file bộ nhớ tạm RTDB & ảnh đệm TRƯỚC khi khởi tạo Firebase nếu người dùng đã đánh dấu
+  await LocalCacheResetService.runPendingCacheClearBeforeFirebaseInit();
   // Quyền xuất file (EXPORT_REPORTS / EXPORT_DATA) theo người đang đăng nhập
   ReportExportService.permissionGate = (permission) => AuthService().can(permission);
   try {

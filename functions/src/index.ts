@@ -765,6 +765,10 @@ export const importCustomerToStore = onCall(
 export const mirrorCustomerToFirestore = onValueWritten(
   { ref: "/stores/{storeCode}/customers/{customerId}", region: FUNCTION_REGION },
   async (event) => {
+    // Cờ chuẩn bị để tắt nhanh khi chủ quán xác nhận không còn hệ thống nào đọc Firestore kmt_customers.
+    // Mặc định biến môi trường không đặt → CHƯA TẮT (giữ nguyên hành vi hiện tại).
+    if (process.env.DISABLE_FIRESTORE_CUSTOMER_MIRROR === "1") return;
+
     const { storeCode, customerId } = event.params;
     const before = (event.data.before.exists() ? event.data.before.val() : null) as AnyMap | null;
     const after = (event.data.after.exists() ? event.data.after.val() : null) as AnyMap | null;

@@ -9,6 +9,7 @@ import '../../core/services/auth_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/app_models.dart';
 import '../../data/services/firebase_service.dart';
+import '../../widgets/clear_cache_section.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class StoreSettingsScreen extends StatefulWidget {
@@ -288,6 +289,8 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
                     label: const Text('Lưu cài đặt'),
                     style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                   ),
+                const SizedBox(height: 16),
+                const ClearCacheSection(),
               ],
             ),
     );

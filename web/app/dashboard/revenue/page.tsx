@@ -1,9 +1,9 @@
 "use client";
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from "recharts";
-import { Download, Printer, DollarSign, CreditCard, Banknote, Utensils, Store } from "lucide-react";
+import { Download, Printer, DollarSign, CreditCard, Banknote, Utensils, Store, Target } from "lucide-react";
 import {
   calculateRevenueByPeriod,
   calculatePaymentMethodsReport,
@@ -22,6 +22,14 @@ import { tablePayableTotal } from "@/lib/order-math";
 import { businessDayStartFor } from "@/lib/business-day";
 import { inReportRange } from "@/lib/staff-sales-report";
 import { presetToYmdRange, useRangeBills } from "@/lib/use-bills-range";
+import { onRangeBillsInvalidated, type StoreRangeDescriptor } from "@/lib/bill-range";
+import { db } from "@/lib/firebase";
+import {
+  aggregateDailySummaries,
+  comparePercent,
+  fetchDailySalesRange,
+  type DailySalesSummary,
+} from "@/lib/daily-sales-cache";
 
 /** Tiền bàn đang phục vụ SAU khuyến mãi (giảm giá món + khuyến mãi / giảm đơn đang áp) */
 function getTableServingTotal(t: TableItem): number {
@@ -75,6 +83,87 @@ export default function RevenuePage() {
     liveLoaded: historyLoaded,
   });
   const loading = billsLoading;
+
+  const targetStores = useMemo<StoreRangeDescriptor[]>(() => {
+    if (currentStoreCode === "ALL") {
+      return stores.map((s) => ({
+        storeCode: s.storeCode,
+        storeName: s.storeName,
+        businessDayStartMinute: s.businessDayStartMinute,
+      }));
+    }
+    const found = stores.find((s) => s.storeCode === currentStoreCode);
+    return found
+      ? [{ storeCode: found.storeCode, storeName: found.storeName, businessDayStartMinute: found.businessDayStartMinute }]
+      : currentStoreCode
+        ? [{ storeCode: currentStoreCode, storeName: currentStoreCode, businessDayStartMinute: businessDayStartFor(currentStoreCode) }]
+        : [];
+  }, [currentStoreCode, stores]);
+
+  const monthComparisonMeta = useMemo(() => {
+    if (dateRange !== "THIS_MONTH" && dateRange !== "LAST_MONTH") return null;
+    if (!queryRange.fromYmd) return null;
+    const [yStr, mStr] = queryRange.fromYmd.split("-");
+    const year = Number(yStr);
+    const month = Number(mStr);
+    if (!year || !month) return null;
+
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const prevFirst = new Date(Date.UTC(year, month - 2, 1));
+    const prevLast = new Date(Date.UTC(year, month - 1, 0));
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const prevYear = prevFirst.getUTCFullYear();
+    const prevMonth = prevFirst.getUTCMonth() + 1;
+    const prevFromYmd = `${prevYear}-${pad(prevMonth)}-01`;
+    const prevToYmd = `${prevLast.getUTCFullYear()}-${pad(prevLast.getUTCMonth() + 1)}-${pad(prevLast.getUTCDate())}`;
+    const toDayNum = dateRange === "THIS_MONTH" && queryRange.toYmd ? Number(queryRange.toYmd.split("-")[2]) || daysInMonth : daysInMonth;
+
+    return {
+      year,
+      month,
+      daysInMonth,
+      elapsedDays: Math.max(1, Math.min(daysInMonth, toDayNum)),
+      prevYear,
+      prevMonth,
+      prevFromYmd,
+      prevToYmd,
+    };
+  }, [dateRange, queryRange.fromYmd, queryRange.toYmd]);
+
+  const [invRev, setInvRev] = useState(0);
+  useEffect(() => onRangeBillsInvalidated(() => setInvRev((v) => v + 1)), []);
+
+  const [prevMonthState, setPrevMonthState] = useState<{
+    key: string;
+    items: DailySalesSummary[];
+  }>({ key: "", items: [] });
+
+  const comparisonKey = useMemo(() => {
+    if (!monthComparisonMeta || targetStores.length === 0) return "";
+    const storesKey = targetStores.map((s) => s.storeCode).join(",");
+    return `${storesKey}|${monthComparisonMeta.prevFromYmd}..${monthComparisonMeta.prevToYmd}|${invRev}`;
+  }, [monthComparisonMeta, targetStores, invRev]);
+
+  useEffect(() => {
+    if (!comparisonKey || !monthComparisonMeta || targetStores.length === 0) return;
+    let alive = true;
+    fetchDailySalesRange(db, targetStores, monthComparisonMeta.prevFromYmd, monthComparisonMeta.prevToYmd)
+      .then((items) => {
+        if (alive) setPrevMonthState({ key: comparisonKey, items });
+      })
+      .catch(() => {
+        if (alive) setPrevMonthState({ key: comparisonKey, items: [] });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [comparisonKey, monthComparisonMeta, targetStores]);
+
+  const prevMonthLoading = Boolean(comparisonKey) && prevMonthState.key !== comparisonKey;
+  const prevMonthTotals = useMemo(
+    () => aggregateDailySummaries(prevMonthState.key === comparisonKey ? prevMonthState.items : []),
+    [prevMonthState, comparisonKey],
+  );
 
   const handleSelectPeriod = (nextPeriod: PeriodType) => {
     setPeriod(nextPeriod);
@@ -394,6 +483,63 @@ export default function RevenuePage() {
           </div>
         </div>
       </div>
+
+      {/* Month Comparison & Target Progress */}
+      {monthComparisonMeta && (
+        <div className="card" style={{ padding: "16px 20px" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px", gap: "8px", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <Target size={17} color="#7E2930" />
+              <span style={{ fontSize: "14px", fontWeight: "700", color: "var(--text)" }}>
+                So sánh tháng trước &amp; tiến độ target
+              </span>
+            </div>
+            {prevMonthLoading && (
+              <span style={{ fontSize: "12px", color: "var(--muted)" }}>Đang tải tháng trước...</span>
+            )}
+          </div>
+          {(() => {
+            const diffPct = comparePercent(summaryTotals.totalNet, prevMonthTotals.netRevenue);
+            const avgPerDay = Math.round(summaryTotals.totalNet / monthComparisonMeta.elapsedDays);
+            const projectedEnd =
+              dateRange === "THIS_MONTH"
+                ? avgPerDay * monthComparisonMeta.daysInMonth
+                : summaryTotals.totalNet;
+            return (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))", gap: "12px" }}>
+                <div style={{ padding: "12px", borderRadius: "10px", background: "var(--bg)", border: "1px solid var(--border)" }}>
+                  <div style={{ fontSize: "11px", color: "var(--subtext)", fontWeight: "600" }}>
+                    Tháng {monthComparisonMeta.prevMonth}/{monthComparisonMeta.prevYear} (liền kề)
+                  </div>
+                  <div style={{ fontSize: "16px", fontWeight: "800", color: "var(--text)", marginTop: "4px" }}>
+                    {formatVND(prevMonthTotals.netRevenue)}
+                  </div>
+                  <div style={{ fontSize: "11px", marginTop: "2px", fontWeight: "600", color: diffPct === null ? "var(--muted)" : diffPct >= 0 ? "var(--success)" : "#C93B2B" }}>
+                    {diffPct === null
+                      ? `${prevMonthTotals.paidBillsCount} đơn (chưa có dữ liệu đối chiếu)`
+                      : `${diffPct >= 0 ? "+" : ""}${diffPct}% so với tháng trước (${prevMonthTotals.paidBillsCount} đơn)`}
+                  </div>
+                </div>
+                <div style={{ padding: "12px", borderRadius: "10px", background: "var(--bg)", border: "1px solid var(--border)" }}>
+                  <div style={{ fontSize: "11px", color: "var(--subtext)", fontWeight: "600" }}>
+                    {dateRange === "THIS_MONTH" ? "Ước tính cuối tháng" : "Trung bình / ngày"}
+                  </div>
+                  <div style={{ fontSize: "16px", fontWeight: "800", color: "var(--text)", marginTop: "4px" }}>
+                    {formatVND(dateRange === "THIS_MONTH" ? projectedEnd : avgPerDay)}
+                  </div>
+                  <div style={{ fontSize: "11px", color: "var(--subtext)", marginTop: "2px" }}>
+                    {dateRange === "THIS_MONTH"
+                      ? `TB ${formatVND(avgPerDay)}/ngày (${monthComparisonMeta.elapsedDays}/${monthComparisonMeta.daysInMonth} ngày)`
+                      : prevMonthTotals.paidBillsCount > 0
+                        ? `Tháng trước TB ${formatVND(prevMonthTotals.avgPerDay)}/ngày`
+                        : `${monthComparisonMeta.daysInMonth} ngày`}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {/* Serving tables notification */}
       {servingCount > 0 && (

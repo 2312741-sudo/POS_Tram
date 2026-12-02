@@ -14,6 +14,7 @@ import '../../../data/services/firebase_service.dart';
 import '../widgets/bill_detail_sheet.dart';
 import '../../../core/utils/share_utils.dart';
 import '../../../core/domain/business_day.dart';
+import '../../../core/reports/daily_sales_cache.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 enum RevenueTabType { day, week, month, year }
@@ -43,10 +44,13 @@ class _RevenueTabState extends State<RevenueTab> {
   List<BillModel> _bills = [];
   List<BillModel> _liveBills = [];
   List<BillModel> _rangeFetchedBills = [];
+  List<DailySalesSummary> _prevMonthDailySummaries = const [];
   List<TableModel> _tables = [];
   bool _loading = true;
   bool _rangeLoading = false;
+  bool _prevComparisonLoading = false;
   int _fetchSeq = 0;
+  int _prevCompSeq = 0;
   Timer? _safetyTimer;
   StreamSubscription<List<BillModel>>? _billsSub;
   StreamSubscription<List<TableModel>>? _tablesSub;
@@ -161,6 +165,18 @@ class _RevenueTabState extends State<RevenueTab> {
   }
 
   Future<void> _onPeriodChanged({bool forceRefresh = false}) async {
+    if (_tab != RevenueTabType.month) {
+      _prevCompSeq++;
+      if (_prevMonthDailySummaries.isNotEmpty || _prevComparisonLoading) {
+        setState(() {
+          _prevMonthDailySummaries = const [];
+          _prevComparisonLoading = false;
+        });
+      }
+    } else {
+      unawaited(_loadPreviousMonthComparison(forceRefresh: forceRefresh));
+    }
+
     if (_isLiveToday) {
       _fetchSeq++;
       setState(() {
@@ -185,6 +201,37 @@ class _RevenueTabState extends State<RevenueTab> {
     } catch (_) {
       if (mounted && seq == _fetchSeq) {
         setState(() => _rangeLoading = false);
+      }
+    }
+  }
+
+  Future<void> _loadPreviousMonthComparison({bool forceRefresh = false}) async {
+    final now = _now;
+    int targetMonth = now.month - (_offset + 1);
+    int targetYear = now.year;
+    while (targetMonth <= 0) {
+      targetMonth += 12;
+      targetYear -= 1;
+    }
+    final prevStart = DateTime(targetYear, targetMonth, 1);
+    final prevDays = DateTime(targetYear, targetMonth + 1, 0).day;
+    final prevEnd = DateTime(targetYear, targetMonth, prevDays);
+    final seq = ++_prevCompSeq;
+    if (mounted) setState(() => _prevComparisonLoading = true);
+    try {
+      final summaries = await _fb.getDailySalesRange(
+        startDate: prevStart,
+        endDate: prevEnd,
+        forceRefresh: forceRefresh,
+      );
+      if (!mounted || seq != _prevCompSeq) return;
+      setState(() {
+        _prevMonthDailySummaries = summaries;
+        _prevComparisonLoading = false;
+      });
+    } catch (_) {
+      if (mounted && seq == _prevCompSeq) {
+        setState(() => _prevComparisonLoading = false);
       }
     }
   }
@@ -758,7 +805,12 @@ class _RevenueTabState extends State<RevenueTab> {
               fullWidth: true,
             ),
           ],
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
+
+          if (_tab == RevenueTabType.month) ...[
+            _buildMonthComparisonCard(range),
+            const SizedBox(height: 16),
+          ],
 
           // 5. Biểu Đồ Cột Doanh Thu Tương Tác
           Container(
@@ -1117,6 +1169,111 @@ class _RevenueTabState extends State<RevenueTab> {
             ],
           );
         }),
+      ),
+    );
+  }
+
+  Widget _buildMonthComparisonCard(Map<String, dynamic> range) {
+    final start = range['start'] as DateTime;
+    final daysInMonth = DateTime(start.year, start.month + 1, 0).day;
+    final now = _now;
+    final elapsedDays = _offset == 0 ? now.day.clamp(1, daysInMonth) : daysInMonth;
+    final avgPerDay = elapsedDays > 0 ? (_totalRevenue / elapsedDays).round() : 0;
+    final projectedEnd = _offset == 0 ? (avgPerDay * daysInMonth) : _totalRevenue;
+
+    final prevTotals = DailySalesAggregator.sumTotals(_prevMonthDailySummaries);
+    final diffPct = DailySalesAggregator.comparePercent(_totalRevenue, prevTotals.netRevenue);
+    int prevM = start.month - 1;
+    int prevY = start.year;
+    if (prevM <= 0) {
+      prevM = 12;
+      prevY -= 1;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: context.tc.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.tc.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.target, size: 17, color: context.tc.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'So sánh tháng trước & tiến độ target',
+                  style: GoogleFonts.beVietnamPro(fontSize: 14, fontWeight: FontWeight.bold, color: context.tc.textPrimary),
+                ),
+              ),
+              if (_prevComparisonLoading)
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildComparisonMetric(
+                  label: 'Tháng $prevM/$prevY',
+                  value: FormatUtils.vnd(prevTotals.netRevenue),
+                  sub: diffPct == null
+                      ? '${prevTotals.paidBillsCount} đơn'
+                      : '${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(1)}% so tháng trước',
+                  subColor: diffPct == null
+                      ? context.tc.textSecondary
+                      : (diffPct >= 0 ? context.tc.success : context.tc.danger),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildComparisonMetric(
+                  label: _offset == 0 ? 'Ước tính cuối tháng' : 'Trung bình / ngày',
+                  value: FormatUtils.vnd(_offset == 0 ? projectedEnd : avgPerDay),
+                  sub: _offset == 0
+                      ? 'TB ${FormatUtils.vnd(avgPerDay)}/ngày ($elapsedDays/$daysInMonth ngày)'
+                      : (prevTotals.paidBillsCount > 0 ? 'Kỳ trước ${FormatUtils.vnd(prevTotals.avgPerDay)}/ngày' : '$daysInMonth ngày'),
+                  subColor: context.tc.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildComparisonMetric({
+    required String label,
+    required String value,
+    required String sub,
+    required Color subColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: context.tc.background,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: context.tc.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: GoogleFonts.beVietnamPro(fontSize: 11, color: context.tc.textSecondary)),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.beVietnamPro(fontSize: 14, fontWeight: FontWeight.w800, color: context.tc.textPrimary),
+          ),
+          const SizedBox(height: 2),
+          Text(sub, style: GoogleFonts.beVietnamPro(fontSize: 10, fontWeight: FontWeight.w600, color: subColor)),
+        ],
       ),
     );
   }

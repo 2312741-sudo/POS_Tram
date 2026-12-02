@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide Transaction, Query;
 import 'package:firebase_database/firebase_database.dart';
 import '../../core/reports/bill_isolate_parser.dart';
 import '../../core/reports/bill_query_window.dart';
+import '../../core/reports/daily_sales_cache.dart';
 import '../../core/reports/report_date_utils.dart';
 import '../models/app_models.dart';
 import 'seed_data.dart';
@@ -104,9 +105,11 @@ class ReportRepository {
   DatabaseReference get cashShiftsRef => _getCashShiftsRef();
   DatabaseReference get customersRef => storeRef.child('customers');
 
-  /// Cờ cấu hình truy vấn Firestore CRM kế thừa.
-  /// Mặc định: false (POS hoàn toàn dùng Realtime Database tại stores/{storeCode}/customers).
-  static bool useFirestoreCustomers = false;
+  /// Cờ bật/tắt tra cứu Firestore `kmt_customers` kế thừa (4 truy vấn trong [lookupCustomer],
+  /// mỗi truy vấn tối đa 2 giây, và 1 truy vấn trong [getAllCustomers]).
+  /// Đang GIỮ `true` (CHƯA TẮT) chờ chủ quán xác nhận có hệ thống khác đọc Firestore `kmt_customers`
+  /// của project `tramapp-36f53` hay không. Khi chủ quán duyệt tắt, chỉ cần đổi thành `false`.
+  static bool useFirestoreCustomers = true;
 
   void clearSession() {
     clearShiftCache();
@@ -223,7 +226,7 @@ class ReportRepository {
     });
     BusinessDay.startMinutes = start;
     _storeBusinessDayCache[_currentStoreCode] = start;
-    _rangeBillsCache.clear();
+    unawaited(invalidateDailySalesCache(storeCode: _currentStoreCode));
   }
 
   Future<void> updateStoreShiftDifferenceSetting(bool allow, {String? storeCode}) async {
@@ -825,6 +828,7 @@ class ReportRepository {
 
     try {
       // 1. Tra cứu Firestore kmt_customers (Hệ sinh thái Khuyến Mãi Trạm)
+      if (useFirestoreCustomers) {
       try {
         // A. Tra cứu theo so_dien_thoai
         if (normalizedPhone.isNotEmpty) {
@@ -872,6 +876,7 @@ class ReportRepository {
           return await _preferRtdb(KmtCustomerModel.fromMap(doc.data(), doc.id));
         }
       } catch (_) {}
+      }
 
       // 2. Tra cứu dự phòng từ RTDB stores/{storeCode}/customers
       final snap = await customersRef.get().timeout(const Duration(seconds: 2));
@@ -1003,16 +1008,18 @@ class ReportRepository {
     final Map<String, KmtCustomerModel> map = {};
 
     // 1. Đọc từ Firestore kmt_customers
-    try {
-      final snap = await FirebaseFirestore.instance
-          .collection('kmt_customers')
-          .get()
-          .timeout(const Duration(seconds: 4));
-      for (final doc in snap.docs) {
-        final c = KmtCustomerModel.fromMap(doc.data(), doc.id);
-        map[c.id] = c;
-      }
-    } catch (_) {}
+    if (useFirestoreCustomers) {
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection('kmt_customers')
+            .get()
+            .timeout(const Duration(seconds: 4));
+        for (final doc in snap.docs) {
+          final c = KmtCustomerModel.fromMap(doc.data(), doc.id);
+          map[c.id] = c;
+        }
+      } catch (_) {}
+    }
 
     // 2. Đọc RTDB (ưu tiên hơn Firestore). Nếu thuộc chuỗi Trạm, gom từ cả 4 chi nhánh
     const tramChain = ['TRAM01', 'TRAM02', 'TRAM03', 'TRAM04'];
@@ -1235,6 +1242,88 @@ class ReportRepository {
     } catch (_) {
       return <BillModel>[];
     }
+  }
+
+  /// Lấy tổng doanh số theo từng ngày kinh doanh trong khoảng `[startDate, endDate]`.
+  /// Ngày đã qua được đọc/lưu từ bộ nhớ đệm cục bộ trên máy (`DailySalesLocalCache`) để so sánh tháng / target nhanh,
+  /// không cần Cloud Function ghi dữ liệu.
+  Future<List<DailySalesSummary>> getDailySalesRange({
+    String? storeCode,
+    required DateTime startDate,
+    required DateTime endDate,
+    bool forceRefresh = false,
+    List<BillModel> Function(List<BillModel>)? billFilter,
+  }) async {
+    final code = _resolveStoreCode(storeCode);
+    final offsetMin = await _resolveBusinessDayStartMinutes(code);
+    final todayYmd = ReportDateUtils.formatYmd(
+      BillQueryWindow.currentBusinessDate(businessDayStartMinutes: offsetMin),
+    );
+    final yms = DailySalesAggregator.enumerateYmdRange(startDate, endDate);
+    if (yms.isEmpty) return const <DailySalesSummary>[];
+
+    final canUseSharedCache = shiftIdentity.canViewAllBills;
+    final cached = (!forceRefresh && canUseSharedCache)
+        ? await DailySalesLocalCache.loadStoreCache(code, offsetMin)
+        : const <String, DailySalesSummary>{};
+
+    final resultByYmd = <String, DailySalesSummary>{};
+    final missing = <String>[];
+    for (final d in yms) {
+      if (d.compareTo(todayYmd) < 0 && cached.containsKey(d)) {
+        resultByYmd[d] = cached[d]!;
+      } else {
+        missing.add(d);
+      }
+    }
+
+    if (missing.isNotEmpty) {
+      final minMissing = DateTime.parse(missing.first);
+      final maxMissing = DateTime.parse(missing.last);
+      final raw = await getStoreBills(
+        storeCode: code,
+        startDate: minMissing,
+        endDate: maxMissing,
+        forceRefresh: forceRefresh,
+      );
+      final scopedBills = billFilter != null ? billFilter(raw) : raw;
+      final summarized = DailySalesAggregator.summarizeByDay(
+        scopedBills,
+        businessDayStartMinute: offsetMin,
+      );
+      final toPersist = <String, DailySalesSummary>{};
+      for (final d in missing) {
+        final summary = summarized[d] ?? DailySalesSummary.empty(d, businessDayStartMinute: offsetMin);
+        resultByYmd[d] = summary;
+        if (canUseSharedCache && d.compareTo(todayYmd) < 0) {
+          toPersist[d] = summary;
+        }
+      }
+      if (canUseSharedCache && toPersist.isNotEmpty) {
+        unawaited(DailySalesLocalCache.savePastDays(
+          storeCode: code,
+          businessDayStartMinute: offsetMin,
+          entries: toPersist,
+          todayYmd: todayYmd,
+        ));
+      }
+    }
+
+    return yms
+        .map((d) => resultByYmd[d] ?? DailySalesSummary.empty(d, businessDayStartMinute: offsetMin))
+        .toList();
+  }
+
+  Future<void> invalidateDailySalesCache({String? storeCode}) async {
+    if (storeCode == null || storeCode.trim().isEmpty) {
+      _rangeBillsCache.clear();
+      await DailySalesLocalCache.clearAll();
+      return;
+    }
+    final code = _resolveStoreCode(storeCode);
+    final prefix = '$code|';
+    _rangeBillsCache.removeWhere((k, _) => k.startsWith(prefix));
+    await DailySalesLocalCache.invalidateStore(code);
   }
 
   Future<List<BillModel>> getBillsForShift(CashShiftModel shift, {String? storeCode}) async {
