@@ -1141,13 +1141,13 @@ class ReportRepository {
   /// "đọc hỏng" là "không có hóa đơn" — trước đây mạng chậm quá 8 giây → số / biểu đồ bị ghi đè thành 0đ.
   Future<Object?> _strictQueryGet(Query q, {Duration timeout = const Duration(seconds: 25)}) async {
     // Bản đầu về ngay thường là bộ nhớ đệm trên máy → chờ thêm chút để nhận bản máy chủ
-    final snap = await queryOnce(q, timeout: timeout, settle: const Duration(milliseconds: 1200));
+    final snap = await queryOnce(q, timeout: timeout, settle: const Duration(milliseconds: 3000));
     return snap.exists ? snap.value : null;
   }
 
   Future<Object?> _safeQueryGet(Query q, {Duration timeout = const Duration(seconds: 8)}) async {
     try {
-      final snap = await queryOnce(q, timeout: timeout, settle: const Duration(milliseconds: 1200));
+      final snap = await queryOnce(q, timeout: timeout, settle: const Duration(milliseconds: 3000));
       return snap.exists ? snap.value : null;
     } catch (_) {
       return null;
@@ -1212,10 +1212,11 @@ class ReportRepository {
     final fromD = fromMs.toDouble();
     final toD = toMs.toDouble();
 
-    // `timestamp` (= giờ thanh toán, hoặc giờ tạo khi chưa thanh toán — app & web đều ghi) + `cancelledAt` (hủy sau)
-    // là đủ; hóa đơn cũ không có `timestamp` số lấy ở _getLegacyBillsRaw. Không đọc thêm theo `createdAt`: gần như
-    // trùng hoàn toàn với `timestamp` → tải gấp đôi dữ liệu.
-    // Đọc song song (trước đây hóa đơn cũ đọc SAU 4 truy vấn → cộng dồn thời gian chờ)
+    // `timestamp` (giờ thanh toán) + `cancelledAt` (hủy sau) + `createdAt` (giờ tạo — hóa đơn do bản app cũ ghi KHÔNG có
+    // `timestamp` nhưng luôn có `createdAt`). Bỏ `createdAt` từng làm tháng 11 chỉ còn vài ngày cuối (28 triệu / 428
+    // đơn). createdAt nới về trước 24h để gồm đơn tạo hôm trước, thanh toán trong khoảng; lọc lại theo ngày ở dưới.
+    // Web cũng đọc đủ 3 trường này.
+    final createdFromD = (fromMs - 24 * 3600 * 1000).toDouble();
     // Hóa đơn cũ không có `timestamp` số chỉ có ở dữ liệu TRƯỚC [_legacyCutoffMs] (từ đó app + web luôn ghi
     // timestamp). Quét chúng = tải TOÀN BỘ hóa đơn cũ (có thể rất lớn → app đứng, sơ đồ bàn không mở được) → chỉ quét
     // khi khoảng cần xem bắt đầu trước mốc này; biểu đồ 7 ngày / hôm nay / tháng này không quét nữa.
@@ -1230,6 +1231,8 @@ class ReportRepository {
         _strictQueryGet(bRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
         _strictQueryGet(hRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
         _strictQueryGet(hRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
+        _strictQueryGet(bRef.orderByChild('createdAt').startAt(createdFromD).endAt(toD)),
+        _strictQueryGet(hRef.orderByChild('createdAt').startAt(createdFromD).endAt(toD)),
       ]);
       legacy = await legacyFuture;
     } catch (e) {
@@ -1239,11 +1242,13 @@ class ReportRepository {
     final mergedRawBills = BillQueryWindow.mergeRawNodeSnapshots([
       queryResults[0],
       queryResults[1],
+      queryResults[4],
       legacy.bills,
     ]);
     final mergedRawHistory = BillQueryWindow.mergeRawNodeSnapshots([
       queryResults[2],
       queryResults[3],
+      queryResults[5],
       legacy.history,
     ]);
 
