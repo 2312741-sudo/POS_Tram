@@ -801,8 +801,8 @@ class FirebaseService {
     reason: reason,
   );
 
-  Future<void> closeCashShift(CashShiftModel shift, int actualCash, String notes) =>
-      _reportRepo.closeCashShift(shift, actualCash, notes);
+  Future<void> closeCashShift(CashShiftModel shift, int actualCash, String notes, {bool writeTotals = false}) =>
+      _reportRepo.closeCashShift(shift, actualCash, notes, writeTotals: writeTotals);
 
   // ==================== KIOTVIET CUSTOMER LOYALTY ====================
   Future<KmtCustomerModel?> lookupCustomer(String query) => _reportRepo.lookupCustomer(query);

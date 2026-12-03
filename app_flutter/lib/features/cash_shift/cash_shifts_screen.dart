@@ -308,9 +308,14 @@ class _CashShiftsScreenState extends State<CashShiftsScreen> {
       backgroundColor: Colors.transparent,
       // Giới hạn chiều cao để màn nhỏ vẫn còn vùng mờ phía trên bấm để đóng
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.88),
-      builder: (ctx) => Stack(
+      // Doanh số ca tính lại từ hóa đơn khi tải xong (giống web): đơn đã hủy không còn trong số dù máy hủy không trừ được
+      builder: (ctx) => FutureBuilder<List<BillModel>>(
+        future: _getOrFetchShiftBills(shift),
+        builder: (ctx, snap) => Stack(
         children: [
-          _canViewDifference ? _buildSlipSheet(shift) : _buildMyShiftSummary(shift),
+          _canViewDifference
+              ? _buildSlipSheet(shiftWithBillTotals(shift, snap.data ?? _shiftBillsCache[shift.id] ?? const <BillModel>[]))
+              : _buildMyShiftSummary(shiftWithBillTotals(shift, snap.data ?? _shiftBillsCache[shift.id] ?? const <BillModel>[])),
           // Nội dung phiếu dài nên vuốt xuống bị cuộn thay vì đóng → luôn có nút đóng
           Positioned(
             top: 6,
@@ -327,6 +332,7 @@ class _CashShiftsScreenState extends State<CashShiftsScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

@@ -220,3 +220,31 @@ CashShiftModel? findBillShift(BillModel b, Iterable<CashShiftModel> shifts) {
   }
   return best;
 }
+
+/// Ca với doanh số TÍNH LẠI từ hóa đơn của ca (giống web — báo cáo bàn giao ca): chỉ hóa đơn ĐÃ THANH TOÁN, chia
+/// tiền mặt / chuyển khoản / thẻ theo [billShiftPortions]. Hóa đơn đã hủy / hoàn tự bị loại kể cả khi máy hủy không
+/// trừ được số cộng dồn lưu trên ca (vd hủy trên app bản cũ, mất mạng, lỗi quyền) — trước đây app hiện số cộng dồn
+/// nên đơn hủy vẫn còn trong "Bán hàng tiền mặt" (web đúng, app sai). Không có hóa đơn nào của ca → giữ số đã lưu.
+CashShiftModel shiftWithBillTotals(CashShiftModel shift, Iterable<BillModel> bills) {
+  var cash = 0, qr = 0, card = 0;
+  var any = false;
+  final seen = <String>{};
+  for (final b in bills) {
+    if (!billBelongsToShift(b, shift)) continue;
+    if (b.id.isNotEmpty && !seen.add(b.id)) continue;
+    any = true;
+    if (b.status != 'PAID') continue;
+    final p = billShiftPortions(b);
+    cash += p.cash;
+    qr += p.qr;
+    card += p.card;
+  }
+  if (!any) return shift;
+  if (cash == shift.totalCashSales && qr == shift.totalQrSales && card == shift.totalCardSales) return shift;
+  final c = CashShiftModel.fromMap(shift.toMap(), shift.id);
+  c.totalCashSales = cash;
+  c.totalQrSales = qr;
+  c.totalCardSales = card;
+  if (c.actualCash != null) c.difference = c.actualCash! - c.expectedCash;
+  return c;
+}

@@ -54,6 +54,22 @@ class _CashShiftDialogState extends State<CashShiftDialog> with SingleTickerProv
   /// Nhân viên chốt ca theo kiểm đếm mù: tự đếm và nhập số tiền thực tế.
   bool get _canViewDifference => _auth.canViewShiftHandover;
 
+  /// Ca đang mở với doanh số tính lại từ hóa đơn của ca (giống web) — xem shiftWithBillTotals.
+  CashShiftModel? get _shownShift {
+    final s = _currentShift;
+    return s == null ? null : shiftWithBillTotals(s, _shiftBills);
+  }
+
+  /// Ô "tiền kiểm đếm" đang chứa đúng số kỳ vọng tự điền (chưa sửa tay) → cập nhật khi số kỳ vọng tính lại thay đổi.
+  void _refreshPrefilledActual(int oldExpected) {
+    if (!_canViewDifference) return;
+    final shown = _shownShift;
+    if (shown == null) return;
+    if (_actualCashCtrl.text.isEmpty || _actualCashCtrl.text == moneyInputText(oldExpected)) {
+      _actualCashCtrl.text = moneyInputText(shown.expectedCash);
+    }
+  }
+
   Map<String, dynamic> _computeShiftPromoStats() {
     if (_currentShift == null) return {};
     final shift = _currentShift!;
@@ -148,8 +164,10 @@ class _CashShiftDialogState extends State<CashShiftDialog> with SingleTickerProv
     _billsSub?.cancel();
     _billsSub = _fb.myTodayBillsStream(minSinceMs: minSinceMs).listen((bills) {
       if (!mounted) return;
+      final oldExpected = _shownShift?.expectedCash ?? _currentShift?.expectedCash ?? 0;
       setState(() {
         _shiftBills = bills;
+        _refreshPrefilledActual(oldExpected);
       });
     });
   }
@@ -289,7 +307,9 @@ class _CashShiftDialogState extends State<CashShiftDialog> with SingleTickerProv
   Future<void> _closeShift() async {
     if (_currentShift == null || _isSubmitting) return;
     if (!_requirePermission(AppPermissions.manageCashShift, 'kết ca / chốt két')) return;
-    final shiftToClose = _currentShift!;
+    // Chốt theo doanh số tính lại từ hóa đơn (đơn hủy đã loại) — kỳ vọng / chênh lệch khớp phiếu bàn giao trên web
+    final shiftToClose = _shownShift!;
+    final recomputed = !identical(shiftToClose, _currentShift);
     final actual = resolveActualCash(
       input: _actualCashCtrl.text,
       expectedCash: shiftToClose.expectedCash,
@@ -306,7 +326,7 @@ class _CashShiftDialogState extends State<CashShiftDialog> with SingleTickerProv
     setState(() => _isSubmitting = true);
 
     try {
-      await _fb.closeCashShift(shiftToClose, actual, notes);
+      await _fb.closeCashShift(shiftToClose, actual, notes, writeTotals: recomputed);
     } catch (e) {
       _showShiftError(e);
       return;
@@ -514,7 +534,8 @@ class _CashShiftDialogState extends State<CashShiftDialog> with SingleTickerProv
   }
 
   Widget _buildShiftManagerView() {
-    final shift = _currentShift!;
+    // Doanh số tính lại từ hóa đơn của ca (giống web): đơn đã hủy không còn trong số, kể cả khi máy hủy không trừ được
+    final shift = _shownShift!;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,

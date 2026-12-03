@@ -722,7 +722,8 @@ class ReportRepository {
 
   /// Chốt ca. Chỉ CHỦ CA được chốt; người có VIEW_ALL_SHIFTS (chủ/quản lý) được đóng bắt buộc ca
   /// của tài khoản khác (có ghi nhật ký kiểm toán FORCE_CLOSE_SHIFT).
-  Future<void> closeCashShift(CashShiftModel shift, int actualCash, String notes) async {
+  /// [writeTotals]: ghi luôn doanh số của [shift] (đã tính lại từ hóa đơn, vd loại đơn hủy mà máy hủy không trừ được).
+  Future<void> closeCashShift(CashShiftModel shift, int actualCash, String notes, {bool writeTotals = false}) async {
     final id = shiftIdentity;
     final isOwnerOfShift = shiftOwnedBy(shift, uid: id.uid, username: id.username);
     if (!isOwnerOfShift && !id.canViewAll) {
@@ -747,6 +748,9 @@ class ReportRepository {
         'actualCash': shift.actualCash,
         'difference': shift.difference,
         'notes': shift.notes,
+        if (writeTotals) 'totalCashSales': shift.totalCashSales,
+        if (writeTotals) 'totalQrSales': shift.totalQrSales,
+        if (writeTotals) 'totalCardSales': shift.totalCardSales,
         if (forced) 'forceClosedByUid': id.uid,
         if (forced) 'forceClosedByUsername': id.username,
       }),
