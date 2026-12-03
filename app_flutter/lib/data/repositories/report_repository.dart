@@ -3,8 +3,10 @@ import '../../core/domain/customer_search.dart';
 import '../../core/domain/shift_scope.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'dart:async';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:cloud_firestore/cloud_firestore.dart' hide Transaction, Query;
 import 'rtdb_query_once.dart';
+import 'rtdb_rest_query.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../../core/reports/bill_isolate_parser.dart';
 import '../../core/reports/bill_query_window.dart';
@@ -1149,6 +1151,25 @@ class ReportRepository {
     return snap.exists ? snap.value : null;
   }
 
+  /// Đọc hóa đơn theo khoảng THẲNG TỪ MÁY CHỦ (REST, giống web) — không qua bộ nhớ đệm trên máy (xem rtdb_rest_query.dart).
+  /// Máy chủ từ chối cách đọc này (mã lỗi HTTP) → dùng listener như trước; lỗi mạng / quá giờ → ném lỗi.
+  Future<Object?> _serverRangeGet(
+    DatabaseReference ref,
+    String orderBy, {
+    Object? startAt,
+    Object? endAt,
+  }) async {
+    try {
+      return await rtdbRestQuery(ref.path, orderBy: orderBy, startAt: startAt, endAt: endAt);
+    } on RtdbRestException catch (e) {
+      debugPrint('Đọc REST ${ref.path} theo $orderBy lỗi ${e.statusCode} → dùng listener');
+      Query q = ref.orderByChild(orderBy);
+      if (startAt != null) q = startAt is num ? q.startAt(startAt.toDouble()) : q.startAt(startAt);
+      if (endAt != null) q = endAt is num ? q.endAt(endAt.toDouble()) : q.endAt(endAt);
+      return _strictQueryGet(q);
+    }
+  }
+
   Future<Object?> _safeQueryGet(Query q, {Duration timeout = const Duration(seconds: 8)}) async {
     try {
       final snap = await queryOnce(q, timeout: timeout, settle: const Duration(milliseconds: 3000));
@@ -1186,10 +1207,10 @@ class ReportRepository {
     final List<Object?> parts;
     try {
       parts = await Future.wait<Object?>([
-        _strictQueryGet(bRef.orderByChild('timestamp').endAt(0)),
-        _strictQueryGet(bRef.orderByChild('timestamp').startAt('')),
-        _strictQueryGet(hRef.orderByChild('timestamp').endAt(0)),
-        _strictQueryGet(hRef.orderByChild('timestamp').startAt('')),
+        _serverRangeGet(bRef, 'timestamp', endAt: 0),
+        _serverRangeGet(bRef, 'timestamp', startAt: ''),
+        _serverRangeGet(hRef, 'timestamp', endAt: 0),
+        _serverRangeGet(hRef, 'timestamp', startAt: ''),
       ]);
     } catch (_) {
       return (bills: null, history: null);
@@ -1213,14 +1234,12 @@ class ReportRepository {
     final online = await _awaitServerConnection();
     final bRef = _getStoreBillsRef(code);
     final hRef = _getStoreHistoryRef(code);
-    final fromD = fromMs.toDouble();
-    final toD = toMs.toDouble();
 
     // `timestamp` (giờ thanh toán) + `cancelledAt` (hủy sau) + `createdAt` (giờ tạo — hóa đơn do bản app cũ ghi KHÔNG có
     // `timestamp` nhưng luôn có `createdAt`). Bỏ `createdAt` từng làm tháng 11 chỉ còn vài ngày cuối (28 triệu / 428
     // đơn). createdAt nới về trước 24h để gồm đơn tạo hôm trước, thanh toán trong khoảng; lọc lại theo ngày ở dưới.
     // Web cũng đọc đủ 3 trường này.
-    final createdFromD = (fromMs - 24 * 3600 * 1000).toDouble();
+    final createdFromMs = fromMs - 24 * 3600 * 1000;
     // Hóa đơn cũ không có `timestamp` số chỉ có ở dữ liệu TRƯỚC [_legacyCutoffMs] (từ đó app + web luôn ghi
     // timestamp). Quét chúng = tải TOÀN BỘ hóa đơn cũ (có thể rất lớn → app đứng, sơ đồ bàn không mở được) → chỉ quét
     // khi khoảng cần xem bắt đầu trước mốc này; biểu đồ 7 ngày / hôm nay / tháng này không quét nữa.
@@ -1231,12 +1250,12 @@ class ReportRepository {
     final ({Object? bills, Object? history}) legacy;
     try {
       queryResults = await Future.wait<Object?>([
-        _strictQueryGet(bRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
-        _strictQueryGet(bRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
-        _strictQueryGet(hRef.orderByChild('timestamp').startAt(fromD).endAt(toD)),
-        _strictQueryGet(hRef.orderByChild('cancelledAt').startAt(fromD).endAt(toD)),
-        _strictQueryGet(bRef.orderByChild('createdAt').startAt(createdFromD).endAt(toD)),
-        _strictQueryGet(hRef.orderByChild('createdAt').startAt(createdFromD).endAt(toD)),
+        _serverRangeGet(bRef, 'timestamp', startAt: fromMs, endAt: toMs),
+        _serverRangeGet(bRef, 'cancelledAt', startAt: fromMs, endAt: toMs),
+        _serverRangeGet(hRef, 'timestamp', startAt: fromMs, endAt: toMs),
+        _serverRangeGet(hRef, 'cancelledAt', startAt: fromMs, endAt: toMs),
+        _serverRangeGet(bRef, 'createdAt', startAt: createdFromMs, endAt: toMs),
+        _serverRangeGet(hRef, 'createdAt', startAt: createdFromMs, endAt: toMs),
       ]);
       legacy = await legacyFuture;
     } catch (e) {
