@@ -59,10 +59,96 @@ class _KitchenScreenState extends State<KitchenScreen> {
     }
   }
 
+  /// Chi nhánh tài khoản này thuộc về (userIndex) — từ 2 chi nhánh trở lên mới hiện "Đổi cửa hàng"
+  List<StoreInfoModel> _myStores = const [];
+  bool _switching = false;
+
+  Future<void> _loadMyStores() async {
+    try {
+      final stores = await _fb.getAllStores();
+      if (mounted) setState(() => _myStores = stores);
+    } catch (_) {}
+  }
+
+  Future<void> _showStoreSwitcher() async {
+    await _loadMyStores();
+    if (!mounted) return;
+    final auth = AuthService();
+    if (_myStores.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tài khoản chỉ thuộc một cửa hàng.')),
+      );
+      return;
+    }
+    final picked = await showDialog<StoreInfoModel>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Đổi cửa hàng'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: _myStores.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (_, i) {
+              final s = _myStores[i];
+              final isCurrent = s.storeCode == auth.currentStoreCode;
+              return ListTile(
+                leading: Icon(isCurrent ? LucideIcons.circleCheck : LucideIcons.store,
+                    color: isCurrent ? AppColors.kitchenAccent : AppColors.darkTextSecondary),
+                title: Text(s.storeName, style: TextStyle(fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal)),
+                subtitle: Text('Mã CH: ${s.storeCode}'),
+                onTap: () => Navigator.pop(ctx, isCurrent ? null : s),
+              );
+            },
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng'))],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final sm = ScaffoldMessenger.of(context);
+    setState(() => _switching = true);
+    String? error;
+    try {
+      await auth.switchStore(picked.storeCode);
+    } on AuthException catch (e) {
+      error = e.message;
+    } catch (_) {
+      error = 'Không chuyển được cửa hàng. Vui lòng thử lại.';
+    }
+    if (!mounted) return;
+    setState(() => _switching = false);
+    if (error != null) {
+      sm.showSnackBar(SnackBar(content: Text(error), backgroundColor: AppColors.danger));
+      return;
+    }
+    sm.showSnackBar(SnackBar(
+      content: Text('Đã chuyển sang: ${picked.storeName} (${picked.storeCode})'),
+      backgroundColor: AppColors.success,
+    ));
+    // Ở cửa hàng mới không phải vai trò Bếp → về màn chính của vai trò đó
+    if (!auth.isKitchen) {
+      context.go(auth.canAccessManagerHub ? '/manager-hub' : '/tables');
+      return;
+    }
+    setState(() {
+      _orders = [];
+      _loading = true;
+      _error = null;
+      _pendingDone.clear();
+      _pendingGroup.clear();
+      _pendingItem.clear();
+      _cancelSeen.clear();
+    });
+    _setupStream();
+  }
+
   @override
   void initState() {
     super.initState();
     _setupStream();
+    _loadMyStores();
     // Chỉ cập nhật notifier đồng hồ chờ mỗi giây (tránh rebuild toàn màn hình và decode lặp lại)
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) _clockTick.value++;
@@ -280,7 +366,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                       ),
                     ),
                     Text(
-                      '${_visibleOrders.length} đơn đang chờ',
+                      '${_visibleOrders.length} đơn đang chờ • ${AuthService().currentStoreCode}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.beVietnamPro(
@@ -409,6 +495,22 @@ class _KitchenScreenState extends State<KitchenScreen> {
             icon: const Icon(LucideIcons.ellipsisVertical, color: AppColors.darkTextSecondary),
             color: AppColors.surface,
             itemBuilder: (menuCtx) => [
+              if (_myStores.length > 1)
+                PopupMenuItem(
+                  onTap: () {
+                    Future.microtask(() {
+                      if (!mounted || _switching) return;
+                      _showStoreSwitcher();
+                    });
+                  },
+                  child: Row(
+                    children: [
+                      const Icon(LucideIcons.store, color: AppColors.kitchenAccent, size: 18),
+                      const SizedBox(width: 8),
+                      Text('Đổi cửa hàng (${AuthService().currentStoreCode})', style: GoogleFonts.beVietnamPro()),
+                    ],
+                  ),
+                ),
               PopupMenuItem(
                 onTap: () async {
                   await AuthService().logout();
