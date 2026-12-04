@@ -2,7 +2,7 @@
  * Một nhân viên làm ở NHIỀU cửa hàng: một tài khoản (một mật khẩu), mỗi cửa hàng một hồ sơ + vai trò riêng.
  * Logic thuần (không Firebase) — dùng bởi assignStaffToStore / setStaffDisabled, có unit test.
  */
-import { isOwnerRole, type UserProfile } from "./permissions";
+import { isOwnerRole, resolveEmployeeCode, type UserProfile } from "./permissions";
 
 /** Vai trò được gán theo từng cửa hàng (Chủ quán KHÔNG gán qua API này) */
 export const ASSIGNABLE_ROLES = ["ROLE_MANAGER", "ROLE_STAFF", "ROLE_KITCHEN"] as const;
@@ -23,12 +23,14 @@ export function buildAssignedProfile(
   authUid: string,
   roleId: AssignableRole,
   by: { username?: string; storeCode: string },
-  now: number
+  now: number,
+  targetUsers: Record<string, { employeeCode?: unknown; staffCode?: unknown }> | null = null
 ): Record<string, unknown> {
   return {
     uid: authUid,
     username: source.username,
     fullName: source.fullName,
+    employeeCode: assignedEmployeeCode(source, targetUsers),
     roleId,
     isRootOwner: false,
     isActive: true,
@@ -39,6 +41,20 @@ export function buildAssignedProfile(
     assignedFromStore: by.storeCode,
     assignedBy: by.username ?? "",
   };
+}
+
+/**
+ * Mã NV ở cửa hàng đích: giữ mã cũ (employeeCode / staffCode). Cửa hàng gốc chưa có mã → để trống như gốc.
+ * Mã đã có người dùng ở cửa hàng đích → cấp mã NV kế tiếp (mã NV dùng để đăng nhập nên phải duy nhất trong cửa hàng).
+ */
+export function assignedEmployeeCode(
+  source: UserProfile,
+  targetUsers: Record<string, { employeeCode?: unknown; staffCode?: unknown }> | null
+): string {
+  const raw = source.employeeCode || source.staffCode;
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  const kept = resolveEmployeeCode(raw, targetUsers);
+  return kept.error ? resolveEmployeeCode("", targetUsers).code : kept.code;
 }
 
 /**

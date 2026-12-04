@@ -436,13 +436,14 @@ export const assignStaffToStore = onCall(
     } catch {
       throw new HttpsError("failed-precondition", "Nhân viên này chưa có tài khoản đăng nhập hợp lệ.");
     }
-    if ((await db.ref(`stores/${target}/users/${authUid}`).get()).exists()) {
+    const targetUsers = ((await db.ref(`stores/${target}/users`).get()).val() || {}) as Record<string, UserProfile>;
+    if (targetUsers[authUid]) {
       throw new HttpsError("already-exists", `Nhân viên đã có hồ sơ ở cửa hàng ${target}.`);
     }
 
     const now = Date.now();
     const caller = atSource!.record;
-    const profile = buildAssignedProfile(found.record, authUid, roleId, { username: caller.username, storeCode: source }, now);
+    const profile = buildAssignedProfile(found.record, authUid, roleId, { username: caller.username, storeCode: source }, now, targetUsers);
     await db.ref().update({
       [`stores/${target}/users/${authUid}`]: profile,
       [`userIndex/${authUid}/${target}`]: true,
