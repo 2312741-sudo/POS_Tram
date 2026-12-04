@@ -976,11 +976,20 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       });
     }
 
-    const targetCodes = !authUid
+    const allowedCodes = Array.from(
+      new Set((allowedStoreCodes.length > 0 ? allowedStoreCodes : ["TRAM01"]).filter(Boolean)),
+    );
+    // Chi nhánh đang chọn (hoặc mọi chi nhánh khi chọn "ALL"): đọc đủ mọi node.
+    const fullCodes = !authUid
       ? []
       : currentStoreCode && currentStoreCode !== "ALL"
         ? [currentStoreCode]
-        : Array.from(new Set((allowedStoreCodes.length > 0 ? allowedStoreCodes : ["TRAM01"]).filter(Boolean)));
+        : allowedCodes;
+    // Các chi nhánh còn lại vẫn đọc node nhẹ (thông tin, tài khoản, thực đơn, bàn, hóa đơn HÔM NAY) — các màn có ô
+    // chọn chi nhánh (Tài khoản, Chi nhánh, Thực đơn…) cần số của MỌI chi nhánh; thiếu → chỉ chi nhánh đang chọn có
+    // dữ liệu, các chi nhánh khác hiện 0 tới khi bấm vào. Node nặng (nhật ký, ca két, đơn online) chỉ đọc chi nhánh đang chọn.
+    const targetCodes = !authUid ? [] : Array.from(new Set([...fullCodes, ...allowedCodes]));
+    const FULL_ONLY_NODES = new Set<string>(["audit_logs", "online_orders", "cash_shifts"]);
 
     // Xóa dữ liệu của các chi nhánh không còn nằm trong targetCodes để không rò sang màn đang chọn
     for (const code of Object.keys(storeDataMap)) {
@@ -1006,7 +1015,8 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
         storeInfoByCodeRef.current[code]?.businessDayStartMinute ?? businessDayStartFor(code),
       );
       const dayStart = businessDayRange(businessToday(now, startMin), startMin).start;
-      const subKey = `${code}:${dayStart}`;
+      const isFull = fullCodes.includes(code);
+      const subKey = `${code}:${dayStart}:${isFull ? "full" : "light"}`;
 
       if (storeListeners.get(code)?.subKey === subKey) return;
       if (storeListeners.has(code)) {
@@ -1015,6 +1025,12 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       }
 
       const nodes: RtdbNode = storeDataMap[code] || {};
+      if (!isFull) {
+        // Chi nhánh vừa bỏ chọn: bỏ node nặng còn sót để không hiện dữ liệu cũ đã ngừng cập nhật
+        for (const child of FULL_ONLY_NODES) delete nodes[child];
+        if (Object.keys(nodes).length > 0) storeDataMap[code] = { ...nodes };
+        else delete storeDataMap[code];
+      }
       const billsChunks: { ts: unknown; ca: unknown } = { ts: null, ca: null };
       const historyChunks: { ts: unknown; ca: unknown } = { ts: null, ca: null };
 
@@ -1035,6 +1051,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
 
       const unsubs: Array<() => void> = [];
       for (const child of STORE_CHILD_NODES) {
+        if (!isFull && FULL_ONLY_NODES.has(child)) continue;
         if (child === "bills" || child === "history") {
           const chunks = child === "bills" ? billsChunks : historyChunks;
           const baseRef = ref(db, `stores/${code}/${child}`);
