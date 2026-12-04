@@ -4,7 +4,7 @@ import { findDuplicateTarget, mergedProduct } from "./productDedupeLogic";
 import { buildMenuEditStoresMap } from "./storageClaims";
 import { defineString } from "firebase-functions/params";
 import * as admin from "firebase-admin";
-import { ASSIGNABLE_ROLES, buildAssignedProfile, canAssignAcrossStores, countIndexedStores, isAssignableRole, shouldDisableAuthAccount } from "./multiStore";
+import { ASSIGNABLE_ROLES, buildAssignedProfile, canAssignAcrossStores, changedSharedFields, countIndexedStores, isAssignableRole, sharedProfilePatch, shouldDisableAuthAccount } from "./multiStore";
 import {
   canCallerManageUsers,
   canCallerCreateRole,
@@ -782,6 +782,39 @@ export const mirrorCustomerToFirestore = onValueWritten(
 
     // Lịch sử điểm (kmt_point_history) KHÔNG ghi ở đây nữa: điểm đổi ở bản ghi dùng chung nên mỗi dòng
     // sổ cái loyalty_ledger/{memberKey}/{opId} sinh đúng 1 bản ghi lịch sử (mirrorLedgerToHistory).
+  }
+);
+
+/**
+ * Đồng bộ thông tin cá nhân (mã NV, họ tên, SĐT) của MỘT người sang mọi chi nhánh người đó thuộc về (userIndex).
+ * Sửa ở web hay app đều chạy (trigger phía máy chủ). Vai trò / quyền riêng / khóa vẫn theo từng chi nhánh.
+ * Chi nhánh đã giống thì không ghi → các trigger nối tiếp dừng ngay, không lặp.
+ */
+export const syncStaffProfileAcrossStores = onValueWritten(
+  { ref: "/stores/{storeCode}/users/{nodeKey}", region: FUNCTION_REGION },
+  async (event) => {
+    const { storeCode, nodeKey } = event.params;
+    const before = (event.data.before.exists() ? event.data.before.val() : null) as UserProfile | null;
+    const after = (event.data.after.exists() ? event.data.after.val() : null) as UserProfile | null;
+    const changed = changedSharedFields(before, after);
+    if (Object.keys(changed).length === 0 || !after) return;
+    const authUid = resolveStaffAuthUid(nodeKey, after);
+    if (authUid !== nodeKey) return; // nút cũ theo tên đăng nhập: bỏ qua, chỉ đồng bộ từ hồ sơ chính theo uid
+
+    const idx = ((await db.ref(`userIndex/${authUid}`).get()).val() || {}) as Record<string, unknown>;
+    const others = Object.keys(idx).filter((s) => idx[s] === true && s !== storeCode);
+    for (const other of others) {
+      const targetUsers = ((await db.ref(`stores/${other}/users`).get()).val() || null) as Record<string, UserProfile> | null;
+      const targetRecord = targetUsers?.[authUid];
+      if (!targetRecord) continue;
+      const { patch, conflictCode } = sharedProfilePatch(changed, targetRecord, targetUsers, authUid);
+      if (conflictCode) {
+        console.warn(`[syncStaffProfile] ${other}: mã ${conflictCode} đã có người khác dùng, không đồng bộ mã cho ${authUid}`);
+      }
+      if (Object.keys(patch).length > 0) {
+        await db.ref(`stores/${other}/users/${authUid}`).update(patch);
+      }
+    }
   }
 );
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ASSIGNABLE_ROLES, assignedEmployeeCode, buildAssignedProfile, canAssignAcrossStores, countIndexedStores, isAssignableRole, shouldDisableAuthAccount } from "./multiStore";
+import { ASSIGNABLE_ROLES, assignedEmployeeCode, changedSharedFields, sharedProfilePatch, buildAssignedProfile, canAssignAcrossStores, countIndexedStores, isAssignableRole, shouldDisableAuthAccount } from "./multiStore";
 
 const owner = { username: "chu", roleId: "ROLE_OWNER", isActive: true };
 const root = { username: "admin", roleId: "ROLE_MANAGER", isRootOwner: true, isActive: true };
@@ -43,5 +43,22 @@ describe("nhân viên nhiều cửa hàng", () => {
     expect(countIndexedStores(null)).toBe(0);
     expect(shouldDisableAuthAccount(1)).toBe(true);
     expect(shouldDisableAuthAccount(2)).toBe(false);
+  });
+
+  it("đồng bộ thông tin chung: chỉ trường vừa đổi, bỏ vai trò / quyền / khóa", () => {
+    const before = { fullName: "An", employeeCode: "NV01", phone: "09", roleId: "ROLE_STAFF", isActive: true };
+    const after = { fullName: "An Nguyễn", employeeCode: "nv02", phone: "09", roleId: "ROLE_MANAGER", isActive: false };
+    expect(changedSharedFields(before, after)).toEqual({ fullName: "An Nguyễn", employeeCode: "NV02" });
+    expect(changedSharedFields(null, after)).toEqual({});
+    expect(changedSharedFields(before, null)).toEqual({});
+    expect(changedSharedFields({ staffCode: "NV01" }, { employeeCode: "NV01" })).toEqual({});
+  });
+
+  it("bản vá chi nhánh khác: bỏ trường đã giống, mã trùng người khác thì không ghi mã", () => {
+    const changed = { fullName: "An Nguyễn", employeeCode: "NV02" };
+    expect(sharedProfilePatch(changed, { fullName: "An", employeeCode: "NV01" }, { u1: { employeeCode: "NV01" } }, "u1")).toEqual({ patch: { fullName: "An Nguyễn", employeeCode: "NV02" } });
+    expect(sharedProfilePatch(changed, { fullName: "An Nguyễn", employeeCode: "NV02" }, null, "u1")).toEqual({ patch: {} });
+    expect(sharedProfilePatch(changed, { fullName: "An" }, { u1: { uid: "u1" }, u9: { employeeCode: "NV02" } }, "u1")).toEqual({ patch: { fullName: "An Nguyễn" }, conflictCode: "NV02" });
+    expect(sharedProfilePatch({ employeeCode: "" }, { employeeCode: "NV01" }, null, "u1")).toEqual({ patch: { employeeCode: "" } });
   });
 });
