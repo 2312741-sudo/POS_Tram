@@ -772,22 +772,7 @@ class _OverviewTabState extends State<OverviewTab> {
                   onTap: () => context.push('/inventory'),
                 ),
               ),
-              if (_canViewAudit) ...[
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildActionShortcut(
-                    label: 'Giám Sát',
-                    icon: LucideIcons.shield,
-                    color: context.tc.danger,
-                    onTap: widget.onGoToAudit,
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
+              const SizedBox(width: 10),
               Expanded(
                 child: _buildActionShortcut(
                   label: 'Đối Chiếu Ra / Về',
@@ -796,15 +781,30 @@ class _OverviewTabState extends State<OverviewTab> {
                   onTap: () => context.push('/goods-check'),
                 ),
               ),
-              // Giữ cùng bề rộng ô với 2 hàng trên (4 cột)
-              const SizedBox(width: 10),
-              const Expanded(child: SizedBox()),
-              const SizedBox(width: 10),
-              const Expanded(child: SizedBox()),
-              const SizedBox(width: 10),
-              const Expanded(child: SizedBox()),
             ],
           ),
+          if (_canViewAudit) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildActionShortcut(
+                    label: 'Giám Sát',
+                    icon: LucideIcons.shield,
+                    color: context.tc.danger,
+                    onTap: widget.onGoToAudit,
+                  ),
+                ),
+                // Giữ cùng bề rộng ô với các hàng trên (4 cột)
+                const SizedBox(width: 10),
+                const Expanded(child: SizedBox()),
+                const SizedBox(width: 10),
+                const Expanded(child: SizedBox()),
+                const SizedBox(width: 10),
+                const Expanded(child: SizedBox()),
+              ],
+            ),
+          ],
           const SizedBox(height: 30),
         ],
       ),
