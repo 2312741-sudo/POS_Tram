@@ -1767,6 +1767,13 @@ class _TableListScreenState extends State<TableListScreen> {
             subtitle: const Text('Tổng hợp, Thu chi, Hàng hóa, Phòng bàn'),
             onTap: () => _navigateTo('/end-of-day-report'),
           ),
+          if (_auth.isOwner || _auth.isManager)
+          ListTile(
+            leading: Icon(LucideIcons.arrowLeftRight, color: context.tc.warning),
+            title: const Text('Đối Chiếu Ra / Về Hàng'),
+            subtitle: const Text('Số ra đầu ca, số về lại, chênh lệch với số bán'),
+            onTap: () => _navigateTo('/goods-check'),
+          ),
           if (_auth.can(AppPermissions.viewKitchen) || _auth.can(AppPermissions.sendKitchen))
           ListTile(
             leading: const Icon(LucideIcons.chefHat),

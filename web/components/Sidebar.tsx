@@ -35,6 +35,7 @@ import {
   Info,
   Settings,
   Timer,
+  ArrowLeftRight,
 } from "lucide-react";
 
 const navItems = [
@@ -42,6 +43,7 @@ const navItems = [
   { href: "/dashboard/reports", label: "Trung tâm báo cáo", icon: FileChartColumn },
   { href: "/dashboard/end-of-day", label: "Báo cáo Cuối ngày", icon: ClipboardCheck },
   { href: "/dashboard/shifts", label: "Phiếu Bàn Giao Ca", icon: Receipt },
+  { href: "/dashboard/goods-check", label: "Đối chiếu ra / về hàng", icon: ArrowLeftRight },
   { href: "/dashboard/customers", label: "Khách hàng CRM (KMT)", icon: Users },
   { href: "/dashboard/product-sales", label: "Hàng hoá Bán ra", icon: ShoppingCart },
   { href: "/dashboard/stores", label: "Hệ thống Chi nhánh", icon: Store },

@@ -25,6 +25,7 @@ import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/manager/manager_hub_screen.dart';
 import '../../features/cash_shift/cash_shifts_screen.dart';
 import '../../features/reports/end_of_day_report_screen.dart';
+import '../../features/reports/goods_check_screen.dart';
 import '../../features/inventory/inventory_screen.dart';
 import '../../features/inventory/purchase_receipt_screen.dart';
 import '../../features/inventory/stock_card_screen.dart';
@@ -128,6 +129,7 @@ class AppRouter {
       GoRoute(path: '/cash-shifts', builder: (_, __) => const CashShiftsScreen()),
       GoRoute(path: '/customers', builder: (_, __) => const CustomerManagementScreen()),
       GoRoute(path: '/end-of-day-report', builder: (_, __) => const EndOfDayReportScreen()),
+      GoRoute(path: '/goods-check', builder: (_, __) => const GoodsCheckScreen()),
       GoRoute(
         path: '/inventory',
         builder: (context, state) => const InventoryScreen(),

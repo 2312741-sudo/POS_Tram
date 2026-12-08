@@ -39,6 +39,8 @@ class RoutePermissions {
     '/dashboard': [AppPermissions.viewReports],
     '/reports-hub': [AppPermissions.viewReports],
     '/end-of-day-report': [AppPermissions.viewReports],
+    // Đối chiếu ra / về hàng: màn kiểm tra thêm Chủ / Quản lý (luật dữ liệu chỉ cho 2 vai trò này ghi)
+    '/goods-check': [AppPermissions.viewReports],
     '/kitchen-sla': [AppPermissions.viewReports],
     // Phiếu bàn giao ca: Chủ/Quản lý (hoặc tài khoản được cấp) — Nhân viên mặc định KHÔNG vào được
     '/cash-shifts': [AppPermissions.viewShiftHandover, AppPermissions.viewAllShifts, AppPermissions.viewReports],
