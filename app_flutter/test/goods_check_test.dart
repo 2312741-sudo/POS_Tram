@@ -53,7 +53,7 @@ void main() {
     expect([r.rows[0].usedQty, r.rows[0].soldQty, r.rows[0].diff], [7, 5, 2]);
     expect([r.rows[1].usedQty, r.rows[1].soldQty, r.rows[1].diff], [4, 4, 0]);
     expect([r.rows[2].usedQty, r.rows[2].soldQty, r.rows[2].diff], [0, 1, -1]);
-    expect(r.totalDiff, 1);
+    expect(r.mismatchCount, 2);
   });
 
   test('theo ca: chỉ đếm hóa đơn của ca đó', () {
@@ -69,23 +69,7 @@ void main() {
     expect(r.rows.single.diff, 0);
   });
 
-  test('tiện ích', () {
-    expect(goodsCheckId('2026-12-08', null), '2026-12-08_DAY');
-    expect(goodsCheckId('2026-12-08', '-Oab.c'), '2026-12-08_-Oab_c');
-    expect(parseGoodsQty('1.200'), 1200);
-    expect(parseGoodsQty(''), 0);
-    expect(goodsDiffLabel(0), 'Khớp');
-    expect(goodsDiffLabel(3), 'Thiếu 3');
-    expect(goodsDiffLabel(-2), 'Dư 2');
-    final l = goodsLinesFromRaw({
-      'a': {'productId': 5, 'productName': 'X', 'outQty': '3', 'returnQty': 1},
-      'b': {'productName': ''},
-    });
-    expect(l.length, 1);
-    expect([l.single.productId, l.single.outQty, l.single.returnQty], ['5', 3, 1]);
-  });
-
-  test('bộ quy đổi: Chanh 1L3 = 2 Túi chanh tươi (khớp web)', () {
+  test('bộ quy đổi: Chanh 1L3 = 2 phần Túi chanh tươi, món gộp vẫn tính chính nó (khớp web)', () {
     final b = [
       _bill('c1', [
         {'productId': 20, 'name': 'Chanh 1L3', 'quantity': 4},
@@ -122,42 +106,138 @@ void main() {
     final sold = soldQtyLookup(b, conversions: conversions);
     final r = evaluateGoodsCheck([
       GoodsCheckLine(productId: '21', productName: 'Túi chanh tươi', outQty: 12, returnQty: 1),
-      GoodsCheckLine(productId: '20', productName: 'Chanh 1L3'),
+      GoodsCheckLine(productId: '20', productName: 'Chanh 1L3', outQty: 4),
     ], sold);
     expect([r.rows[0].soldQty, r.rows[0].usedQty, r.rows[0].diff], [10.5, 11, 0.5]);
-    expect(r.rows[1].soldQty, 0);
+    expect([r.rows[1].soldQty, r.rows[1].diff], [4, 0]);
     expect(goodsDiffLabel(r.rows[0].diff), 'Thiếu 0,5');
-    expect(
-      soldSourcesFor(r.rows[0].line, sold).map((x) => [x.name, x.qty, x.factor]).toList(),
-      [
-        ['Chanh 1L3', 4, 2],
-        ['Túi chanh tươi', 1, 1],
-        ['Trà chanh ly', 3, 0.5],
-      ],
-    );
-    final r2 = evaluateGoodsCheck(
-      [GoodsCheckLine(productId: '', productName: 'túi chanh tươi', outQty: 11)],
-      soldQtyLookup(b.take(1),
-          conversions: conversionsFromRaw([
-            {
-              'productName': 'Chanh 1L3',
-              'components': [
-                {'name': 'Túi Chanh Tươi', 'qty': 2},
-              ],
-            },
-          ])),
-    );
-    expect([r2.rows.single.soldQty, r2.rows.single.diff], [9, 2]);
+    expect(soldSourcesFor(r.rows[0].line, sold).map((x) => x.label).toList(), [
+      '4 Chanh 1L3 × 2 phần',
+      '1 Túi chanh tươi',
+      '3 Trà chanh ly × 0,5 phần',
+    ]);
+    expect(soldSourcesFor(r.rows[1].line, sold), isEmpty);
   });
 
-  test('tiện ích quy đổi', () {
-    expect(conversionKey('20', 'Chanh 1L3'), 'p_20');
-    expect(conversionKey('', 'Chanh 1L3'), 'n_chanh 1l3');
-    expect(parseGoodsFactor('0,5'), 0.5);
-    expect(parseGoodsFactor('2'), 2);
-    expect(parseGoodsFactor('abc'), 0);
+  test('định lượng topping: ra / về theo kg, 1 phần = 35 g; topping chọn thêm + có sẵn trong trà (khớp web)', () {
+    final items = goodsItemsFromRaw({
+      'a': {'name': 'Trân châu', 'unit': 'kg', 'portionQty': 35, 'portionUnit': 'g'},
+      'b': {'name': 'Túi chanh tươi', 'unit': 'túi'},
+    });
+    final conversions = conversionsFromRaw([
+      {
+        'productId': '30',
+        'productName': 'Trà sữa',
+        'components': [
+          {'name': 'Trân châu', 'qty': 20, 'unit': 'g'},
+        ],
+      },
+      {
+        'productId': '31',
+        'productName': 'Trà đặc biệt',
+        'components': [
+          {'name': 'Trân châu', 'qty': 1},
+        ],
+      },
+    ]);
+    final b = [
+      _bill('t1', [
+        {
+          'productId': 30,
+          'name': 'Trà sữa',
+          'quantity': 10,
+          'selectedToppings': ['Trân châu'],
+        },
+        {
+          'productId': 31,
+          'name': 'Trà đặc biệt',
+          'quantity': 2,
+          'selectedToppings': [
+            {'name': 'Trân châu'},
+            {'name': 'Trân châu'},
+          ],
+        },
+        {'productId': 32, 'name': 'Trà chanh', 'quantity': 3},
+      ]),
+      _bill(
+          't2',
+          [
+            {'productId': 30, 'name': 'Trà sữa', 'quantity': 5},
+          ],
+          status: 'CANCELLED'),
+    ];
+    final sold = soldQtyLookup(b, conversions: conversions, items: items);
+    final line = GoodsCheckLine(productId: '', productName: 'Trân châu', outQty: 1, returnQty: 0.2);
+    final r = evaluateGoodsCheck([line], sold);
+    final row = r.rows.single;
+    expect([row.unit, row.usedQty, row.soldQty, row.diff], ['kg', 0.8, 0.76, 0.04]);
+    expect(goodsDiffLabel(row.diff, row.unit), 'Thiếu 0,04 kg');
+    expect(soldSourcesFor(line, sold).map((x) => x.label).toList(), [
+      '10 Trà sữa × 20 g',
+      '2 Trà đặc biệt × 1 phần × 35 g',
+      '14 phần topping × 35 g',
+    ]);
+    final g = evaluateGoodsCheck(
+      [GoodsCheckLine(productId: '', productName: 'Trân châu', unit: 'g', outQty: 800)],
+      SoldLookup(sold.byId, sold.byName, sold.sourcesById, sold.sourcesByName, const {}),
+    );
+    expect(g.rows.single.soldQty, 760);
+  });
+
+  test('topping trùng món bán có mã: dòng có mã vẫn cộng phần topping', () {
+    final items = goodsItemsFromRaw([
+      {'name': 'Trân châu', 'unit': 'phần'},
+    ]);
+    final b = [
+      _bill('x1', [
+        {'productId': 40, 'name': 'Trân châu', 'quantity': 2},
+        {
+          'productId': 30,
+          'name': 'Trà sữa',
+          'quantity': 3,
+          'selectedToppings': ['Trân châu'],
+        },
+      ]),
+    ];
+    final r = evaluateGoodsCheck(
+      [GoodsCheckLine(productId: '40', productName: 'Trân châu', outQty: 5)],
+      soldQtyLookup(b, items: items),
+    );
+    expect([r.rows.single.soldQty, r.rows.single.diff, r.mismatchCount], [5, 0, 0]);
+  });
+
+  test('tiện ích', () {
+    expect(goodsCheckId('2026-12-08', null), '2026-12-08_DAY');
+    expect(goodsCheckId('2026-12-08', '-Oab.c'), '2026-12-08_-Oab_c');
+    expect(parseGoodsQty('1.200'), 1200);
+    expect(parseGoodsQty('2,5'), 2.5);
+    expect(parseGoodsQty('0.035'), 0.035);
+    expect(parseGoodsQty('1.5'), 1.5);
+    expect(parseGoodsQty(''), 0);
+    expect(parseGoodsQty('abc'), 0);
+    expect(goodsDiffLabel(0), 'Khớp');
+    expect(goodsDiffLabel(3), 'Thiếu 3');
+    expect(goodsDiffLabel(-2, 'túi'), 'Dư 2 túi');
+    expect(goodsCheckSummaryLabel(0), 'Khớp');
+    expect(goodsCheckSummaryLabel(2), '2 món lệch');
+    expect(goodsCheckSummaryLabel(null, -1), 'Dư 1');
     expect(fmtGoodsQty(10.5), '10,5');
     expect(fmtGoodsQty(3), '3');
-    expect(fmtGoodsQty(1 / 3), '0,33');
+    expect(fmtGoodsQty(1 / 3), '0,333');
+    expect(goodsUnitInfo('kg'), (cat: GoodsUnitCat.mass, factor: 1000.0));
+    expect(goodsUnitInfo('Túi').cat, GoodsUnitCat.count);
+    expect(conversionKey('20', 'Chanh 1L3'), 'p_20');
+    expect(conversionKey('', 'Chanh 1L3'), 'n_chanh 1l3');
+    expect(goodsItemKey('Trân Châu'), 'n_trân châu');
+    expect(goodsItemLabel(const GoodsItem(name: 'Trân châu', unit: 'kg', portionQty: 35, portionUnit: 'g')),
+        '1 phần = 35 g · ra / về theo kg');
+    expect(parseGoodsFactor('0,5'), 0.5);
+    final l = goodsLinesFromRaw({
+      'a': {'productId': 5, 'productName': 'X', 'outQty': '3', 'returnQty': 1.5, 'unit': 'kg'},
+      'b': {'productName': ''},
+    });
+    expect(l.length, 1);
+    expect([l.single.productId, l.single.outQty, l.single.returnQty, l.single.unit], ['5', 3, 1.5, 'kg']);
+    expect(l.single.toMap(), {'productId': '5', 'productName': 'X', 'unit': 'kg', 'outQty': 3, 'returnQty': 1.5});
   });
 }

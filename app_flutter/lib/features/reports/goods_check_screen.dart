@@ -31,7 +31,8 @@ class _SavedCheck {
   final String businessDate;
   final String? shiftId;
   final String shiftLabel;
-  final int totalDiff;
+  final double totalDiff;
+  final int? mismatchCount;
   final int updatedAt;
   final int createdAt;
   final String updatedByName;
@@ -43,6 +44,7 @@ class _SavedCheck {
     required this.shiftId,
     required this.shiftLabel,
     required this.totalDiff,
+    required this.mismatchCount,
     required this.updatedAt,
     required this.createdAt,
     required this.updatedByName,
@@ -55,7 +57,8 @@ class _SavedCheck {
         businessDate: (raw['businessDate'] ?? '').toString(),
         shiftId: (raw['shiftId']?.toString().isNotEmpty ?? false) ? raw['shiftId'].toString() : null,
         shiftLabel: (raw['shiftLabel'] ?? 'Cả ngày').toString(),
-        totalDiff: (raw['totalDiff'] as num?)?.toInt() ?? 0,
+        totalDiff: (raw['totalDiff'] as num?)?.toDouble() ?? 0,
+        mismatchCount: (raw['mismatchCount'] as num?)?.toInt(),
         updatedAt: (raw['updatedAt'] as num?)?.toInt() ?? 0,
         createdAt: (raw['createdAt'] as num?)?.toInt() ?? 0,
         updatedByName: (raw['updatedByName'] ?? '').toString(),
@@ -87,7 +90,9 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
   StreamSubscription<DatabaseEvent>? _docSub;
   StreamSubscription<DatabaseEvent>? _recentSub;
   StreamSubscription<DatabaseEvent>? _convSub;
+  StreamSubscription<DatabaseEvent>? _itemsSub;
   List<GoodsConversion> _conversions = const [];
+  List<GoodsItem> _items = const [];
   int _loadSeq = 0;
 
   String get _ymd => ReportDateUtils.formatYmd(_date);
@@ -106,6 +111,9 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     }).catchError((_) {});
     _convSub = _fb.storeRef.child(kGoodsConversionNode).onValue.listen((ev) {
       if (mounted) setState(() => _conversions = conversionsFromRaw(ev.snapshot.value));
+    }, onError: (_) {});
+    _itemsSub = _fb.storeRef.child(kGoodsItemNode).onValue.listen((ev) {
+      if (mounted) setState(() => _items = goodsItemsFromRaw(ev.snapshot.value));
     }, onError: (_) {});
     _recentSub = _node.orderByChild('businessDate').limitToLast(30).onValue.listen((ev) {
       final v = ev.snapshot.value;
@@ -131,6 +139,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     _docSub?.cancel();
     _recentSub?.cancel();
     _convSub?.cancel();
+    _itemsSub?.cancel();
     _noteCtrl.dispose();
     super.dispose();
   }
@@ -274,7 +283,9 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     final nm = normalizeGoodsName(p.name);
     if (_lines.any((l) => (p.id.isNotEmpty && l.productId == p.id) || normalizeGoodsName(l.productName) == nm)) return;
     setState(() {
-      _lines = [..._lines, GoodsCheckLine(productId: p.id, productName: p.name, unit: p.unit)];
+      final item = _items.where((it) => normalizeGoodsName(it.name) == nm).firstOrNull;
+      final unit = item != null && item.unit.isNotEmpty ? item.unit : p.unit;
+      _lines = [..._lines, GoodsCheckLine(productId: p.id, productName: p.name, unit: unit)];
       _dirty = true;
     });
   }
@@ -303,10 +314,11 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
         'shiftId': _shiftId.isEmpty ? null : _shiftId,
         'shiftLabel': shift != null ? _shiftLabel(shift) : 'Cả ngày',
         'lines': [
-          for (final r in result.rows) {...r.line.toMap(), 'soldQty': r.soldQty, 'diff': r.diff},
+          for (final r in result.rows) {...r.line.toMap(unit: r.unit), 'soldQty': r.soldQty, 'diff': r.diff},
         ],
         'note': _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
-        'totalDiff': result.totalDiff,
+        'totalDiff': null, // phiếu cũ — không cộng chênh lệch khác đơn vị nữa
+        'mismatchCount': result.mismatchCount,
         'updatedAt': now,
         'updatedByUid': user?.uid ?? '',
         'updatedByName': (user?.fullName.isNotEmpty ?? false) ? user!.fullName : (user?.username ?? ''),
@@ -327,7 +339,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     }
   }
 
-  Color _diffColor(num d) => d.abs() < 0.005 ? context.tc.success : (d > 0 ? context.tc.danger : context.tc.warning);
+  Color _diffColor(num d) => d.abs() < 0.0005 ? context.tc.success : (d > 0 ? context.tc.danger : context.tc.warning);
 
   @override
   Widget build(BuildContext context) {
@@ -339,8 +351,9 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     }
     // Cả ngày: chỉ hóa đơn của đúng ngày (đã tải thêm 1 ngày cho ca qua đêm); theo ca: hóa đơn thuộc ca đó
     final sold = _shiftId.isEmpty
-        ? soldQtyLookup(_bills.where((b) => _bizYmd(b.reportTimeMs) == _ymd), conversions: _conversions)
-        : soldQtyLookup(_bills, shiftId: _shiftId, shifts: _dayShifts, conversions: _conversions);
+        ? soldQtyLookup(_bills.where((b) => _bizYmd(b.reportTimeMs) == _ymd),
+            conversions: _conversions, items: _items)
+        : soldQtyLookup(_bills, shiftId: _shiftId, shifts: _dayShifts, conversions: _conversions, items: _items);
     final result = evaluateGoodsCheck(_lines, sold);
 
     return PopScope(
@@ -358,12 +371,35 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
         appBar: AppBar(
           title: const Text('Đối chiếu ra / về hàng'),
           actions: [
-            TextButton.icon(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => GoodsConversionsScreen(products: _products.values.toList()),
-              )),
-              icon: const Icon(LucideIcons.shuffle, size: 18),
-              label: Text('Quy đổi (${_conversions.length})'),
+            PopupMenuButton<String>(
+              tooltip: 'Cài đặt đối chiếu',
+              icon: const Icon(LucideIcons.settings2),
+              onSelected: (v) {
+                final products = _products.values.toList();
+                Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => v == 'items'
+                      ? GoodsItemsScreen(products: products, conversions: _conversions)
+                      : GoodsConversionsScreen(products: products, items: _items),
+                ));
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'items',
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(LucideIcons.scale, size: 18),
+                    title: Text('Định lượng hàng / topping (${_items.length})'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'conv',
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(LucideIcons.shuffle, size: 18),
+                    title: Text('Bộ quy đổi món gộp (${_conversions.length})'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -404,7 +440,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                 )
               else ...[
                 for (var i = 0; i < result.rows.length; i++) _buildLineCard(i, result.rows[i], sold),
-                _buildTotalCard(result),
+                _buildSummaryCard(result),
               ],
               const SizedBox(height: 12),
               TextField(
@@ -509,6 +545,9 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     final takenNames = _lines.map((l) => normalizeGoodsName(l.productName)).toSet();
     final base = <_Pick>[];
     final seen = <String>{};
+    for (final it in _items) {
+      if (seen.add(normalizeGoodsName(it.name))) base.add(_Pick('', it.name, it.unit, 'Định lượng · ${it.unit}'));
+    }
     for (final c in _conversions) {
       for (final comp in c.components) {
         final nm = normalizeGoodsName(comp.name);
@@ -570,7 +609,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
         focusNode: focus,
         decoration: const InputDecoration(
           prefixIcon: Icon(LucideIcons.search, size: 18),
-          hintText: 'Thêm món: gõ tên (vd. trà chanh, túi chanh tươi)',
+          hintText: 'Thêm món: gõ tên (vd. trà chanh, trân châu)',
           border: OutlineInputBorder(),
           isDense: true,
         ),
@@ -588,9 +627,19 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
           Row(
             children: [
               Expanded(
-                child: Text(l.productName, style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700, fontSize: 15)),
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: l.productName),
+                    if (r.unit.isNotEmpty)
+                      TextSpan(
+                        text: '  theo ${r.unit}',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: context.tc.textSecondary),
+                      ),
+                  ]),
+                  style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700, fontSize: 15),
+                ),
               ),
-              Text(goodsDiffLabel(r.diff),
+              Text(goodsDiffLabel(r.diff, r.unit),
                   style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w800, color: _diffColor(r.diff))),
               IconButton(
                 visualDensity: VisualDensity.compact,
@@ -610,7 +659,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
               Expanded(
                 child: _QtyField(
                   key: ValueKey('out_${_linesGen}_${l.productId}_$i'),
-                  label: 'Ra (đầu ca)',
+                  label: r.unit.isEmpty ? 'Ra (đầu ca)' : 'Ra (${r.unit})',
                   initial: l.outQty,
                   onChanged: (v) => setState(() {
                     l.outQty = v;
@@ -622,7 +671,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
               Expanded(
                 child: _QtyField(
                   key: ValueKey('ret_${_linesGen}_${l.productId}_$i'),
-                  label: 'Về (trả lại)',
+                  label: r.unit.isEmpty ? 'Về (trả lại)' : 'Về (${r.unit})',
                   initial: l.returnQty,
                   onChanged: (v) => setState(() {
                     l.returnQty = v;
@@ -637,14 +686,14 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
             children: [
               _metric('Đã dùng', fmtGoodsQty(r.usedQty)),
               _metric('Bán trên POS', fmtGoodsQty(r.soldQty)),
-              _metric('Chênh lệch', goodsDiffLabel(r.diff), color: _diffColor(r.diff)),
+              _metric('Chênh lệch', goodsDiffLabel(r.diff, r.unit), color: _diffColor(r.diff)),
             ],
           ),
           if (sources.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                'Bán gồm ${sources.map((x) => x.factor == 1 ? '${fmtGoodsQty(x.qty)} ${x.name}' : '${fmtGoodsQty(x.qty)} ${x.name} × ${fmtGoodsQty(x.factor)}').join(' + ')}',
+                'Bán gồm ${sources.map((x) => x.label).join(' + ')}',
                 style: TextStyle(fontSize: 11, color: context.tc.textSecondary),
               ),
             ),
@@ -665,13 +714,12 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
         ),
       );
 
-  Widget _buildTotalCard(GoodsCheckResult r) => _card(
+  Widget _buildSummaryCard(GoodsCheckResult r) => _card(
         child: Row(
           children: [
-            _metric('Tổng ra', '${r.totalOut}'),
-            _metric('Tổng về', '${r.totalReturn}'),
-            _metric('Bán POS', fmtGoodsQty(r.totalSold)),
-            _metric('Chênh lệch', goodsDiffLabel(r.totalDiff), color: _diffColor(r.totalDiff)),
+            _metric('Số món', '${r.rows.length}'),
+            _metric('Kết quả', goodsCheckSummaryLabel(r.mismatchCount),
+                color: r.mismatchCount == 0 ? context.tc.success : context.tc.danger),
           ],
         ),
       );
@@ -700,8 +748,12 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                 title: Text(s.businessDate.split('-').reversed.join('/'),
                     style: const TextStyle(fontWeight: FontWeight.w600)),
                 subtitle: Text('${s.shiftLabel} · ${s.lines.length} món', maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: Text(goodsDiffLabel(s.totalDiff),
-                    style: TextStyle(fontWeight: FontWeight.w700, color: _diffColor(s.totalDiff))),
+                trailing: Text(goodsCheckSummaryLabel(s.mismatchCount, s.totalDiff),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: s.mismatchCount == null
+                            ? _diffColor(s.totalDiff)
+                            : (s.mismatchCount == 0 ? context.tc.success : context.tc.danger))),
                 onTap: () => _openSaved(s),
               ),
             ),
@@ -712,8 +764,8 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
 
 class _QtyField extends StatefulWidget {
   final String label;
-  final int initial;
-  final ValueChanged<int> onChanged;
+  final double initial;
+  final ValueChanged<double> onChanged;
   const _QtyField({super.key, required this.label, required this.initial, required this.onChanged});
 
   @override
@@ -721,7 +773,8 @@ class _QtyField extends StatefulWidget {
 }
 
 class _QtyFieldState extends State<_QtyField> {
-  late final TextEditingController _c = TextEditingController(text: widget.initial > 0 ? '${widget.initial}' : '');
+  late final TextEditingController _c =
+      TextEditingController(text: widget.initial > 0 ? fmtGoodsQty(widget.initial) : '');
 
   @override
   void dispose() {
@@ -733,8 +786,9 @@ class _QtyFieldState extends State<_QtyField> {
   Widget build(BuildContext context) {
     return TextField(
       controller: _c,
-      keyboardType: TextInputType.number,
-      inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
+      // Được số lẻ (vd. 2,5 kg)
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')), LengthLimitingTextInputFormatter(10)],
       textAlign: TextAlign.right,
       decoration:
           InputDecoration(labelText: widget.label, hintText: '0', border: const OutlineInputBorder(), isDense: true),
@@ -752,11 +806,12 @@ class _Pick {
   const _Pick(this.id, this.name, this.unit, this.hint, {this.custom = false});
 }
 
-/// Bộ quy đổi món gộp: bán 1 món = N × hàng theo dõi (vd. Chanh 1L3 = 2 Túi chanh tươi). Lưu stores/{code}/goods_conversions
-/// (cùng chỗ với web). Đối chiếu ra / về tính số bán của món gộp sang thành phần.
+/// Bộ quy đổi món gộp: bán 1 món = N × hàng theo dõi (vd. Chanh 1L3 = 2 Túi chanh tươi; Trà sữa = 20 g Trân châu).
+/// Lưu stores/{code}/goods_conversions (cùng chỗ với web). Đối chiếu ra / về nhân số bán sang từng thành phần.
 class GoodsConversionsScreen extends StatefulWidget {
   final List<ProductModel> products;
-  const GoodsConversionsScreen({super.key, required this.products});
+  final List<GoodsItem> items;
+  const GoodsConversionsScreen({super.key, required this.products, this.items = const []});
 
   @override
   State<GoodsConversionsScreen> createState() => _GoodsConversionsScreenState();
@@ -818,6 +873,7 @@ class _GoodsConversionsScreenState extends State<GoodsConversionsScreen> {
       for (final x in _list)
         for (final comp in x.components) comp.name,
       for (final p in widget.products) p.name,
+      for (final it in widget.items) it.name,
     }.toList()
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     final saved = await showModalBottomSheet<bool>(
@@ -827,6 +883,7 @@ class _GoodsConversionsScreenState extends State<GoodsConversionsScreen> {
         initial: c,
         products: widget.products,
         suggestions: suggestions,
+        items: widget.items,
         node: _node,
       ),
     );
@@ -849,8 +906,9 @@ class _GoodsConversionsScreenState extends State<GoodsConversionsScreen> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
         children: [
           Text(
-            'Món bán là gộp của hàng ra / về, vd. bán 1 Chanh 1L3 = 2 Túi chanh tươi. Khi đối chiếu, số bán của món gộp được '
-            'tính sang thành phần (nhân hệ số), không tính cho chính món đó.',
+            'Món bán là gộp của hàng ra / về, vd. bán 1 Chanh 1L3 = 2 Túi chanh tươi; hoặc trà có sẵn topping, vd. 1 Trà sữa '
+            'trân châu = 20 g Trân châu (hoặc 1 phần). Khi đối chiếu, số bán được nhân sang từng thành phần; món gộp vẫn được '
+            'tính cho chính nó nếu có dòng đối chiếu riêng.',
             style: TextStyle(fontSize: 12, color: context.tc.textSecondary),
           ),
           const SizedBox(height: 12),
@@ -867,7 +925,7 @@ class _GoodsConversionsScreenState extends State<GoodsConversionsScreen> {
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
                   title: Text('1 ${c.productName}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('= ${c.components.map((x) => '${fmtGoodsQty(x.qty)} ${x.name}').join(' + ')}'),
+                  subtitle: Text('= ${c.components.map((x) => '${_compQtyLabel(x.qty, x.unit)} ${x.name}').join(' + ')}'),
                   onTap: () => _edit(c),
                   trailing: IconButton(
                     tooltip: 'Xóa',
@@ -882,11 +940,17 @@ class _GoodsConversionsScreenState extends State<GoodsConversionsScreen> {
   }
 }
 
+String _compQtyLabel(double qty, String unit) => unit.isEmpty ? fmtGoodsQty(qty) : '${fmtGoodsQty(qty)} $unit';
+
+/// Đơn vị thành phần: trống = phần / cái (theo định lượng của hàng); g / kg / ml / l = lượng cụ thể
+const List<(String, String)> _kCompUnits = [('', 'phần'), ('g', 'g'), ('kg', 'kg'), ('ml', 'ml'), ('l', 'l')];
+
 class _CompDraft {
   final TextEditingController qty;
   final TextEditingController name;
   final FocusNode nameFocus = FocusNode();
-  _CompDraft(String q, String n)
+  String unit;
+  _CompDraft(String q, String n, [this.unit = ''])
       : qty = TextEditingController(text: q),
         name = TextEditingController(text: n);
   void dispose() {
@@ -900,9 +964,15 @@ class _ConversionEditor extends StatefulWidget {
   final GoodsConversion? initial;
   final List<ProductModel> products;
   final List<String> suggestions;
+  final List<GoodsItem> items;
   final DatabaseReference node;
-  const _ConversionEditor(
-      {required this.initial, required this.products, required this.suggestions, required this.node});
+  const _ConversionEditor({
+    required this.initial,
+    required this.products,
+    required this.suggestions,
+    required this.node,
+    this.items = const [],
+  });
 
   @override
   State<_ConversionEditor> createState() => _ConversionEditorState();
@@ -913,7 +983,10 @@ class _ConversionEditorState extends State<_ConversionEditor> {
   final FocusNode _productFocus = FocusNode();
   late final List<_CompDraft> _comps = widget.initial == null
       ? [_CompDraft('', '')]
-      : [for (final c in widget.initial!.components) _CompDraft(fmtGoodsQty(c.qty), c.name)];
+      : [
+          for (final c in widget.initial!.components)
+            _CompDraft(fmtGoodsQty(c.qty), c.name, _kCompUnits.any((u) => u.$1 == c.unit) ? c.unit : ''),
+        ];
   bool _busy = false;
   String? _error;
 
@@ -949,7 +1022,7 @@ class _ConversionEditorState extends State<_ConversionEditor> {
       final q = parseGoodsFactor(c.qty.text);
       if (name.isEmpty || q <= 0) continue;
       final m = _menu(name);
-      comps.add(GoodsConversionComponent(name: name, productId: m == null ? '' : _idOf(m), qty: q));
+      comps.add(GoodsConversionComponent(name: name, productId: m == null ? '' : _idOf(m), qty: q, unit: c.unit));
     }
     if (comps.isEmpty) {
       setState(() => _error = 'Thêm ít nhất 1 thành phần có số lượng > 0.');
@@ -1040,11 +1113,12 @@ class _ConversionEditorState extends State<_ConversionEditor> {
               const SizedBox(height: 6),
               for (var i = 0; i < _comps.length; i++)
                 Padding(
+                  key: ObjectKey(_comps[i]),
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Row(
                     children: [
                       SizedBox(
-                        width: 80,
+                        width: 68,
                         child: TextField(
                           controller: _comps[i].qty,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -1053,10 +1127,27 @@ class _ConversionEditorState extends State<_ConversionEditor> {
                               const InputDecoration(labelText: 'SL', border: OutlineInputBorder(), isDense: true),
                         ),
                       ),
-                      const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: Text('×')),
+                      const SizedBox(width: 6),
+                      SizedBox(
+                        width: 78,
+                        child: DropdownButtonFormField<String>(
+                          initialValue: _comps[i].unit,
+                          isDense: true,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Đơn vị',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                          ),
+                          items: [for (final u in _kCompUnits) DropdownMenuItem(value: u.$1, child: Text(u.$2))],
+                          onChanged: (v) => setState(() => _comps[i].unit = v ?? ''),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: _suggestField(_comps[i].name, _comps[i].nameFocus, widget.suggestions, 'Hàng theo dõi',
-                            'vd. Túi chanh tươi'),
+                            'vd. Túi chanh tươi / Trân châu'),
                       ),
                       if (_comps.length > 1)
                         IconButton(
@@ -1090,6 +1181,305 @@ class _ConversionEditorState extends State<_ConversionEditor> {
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(LucideIcons.save, size: 18),
                 label: const Text('Lưu quy đổi'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Định lượng hàng ra / về (topping, nguyên liệu): ra / về theo [unit] (vd. kg), 1 phần bán = [portionQty] [portionUnit]
+/// (vd. 35 g). Lưu stores/{code}/goods_items (cùng chỗ với web).
+class GoodsItemsScreen extends StatefulWidget {
+  final List<ProductModel> products;
+  final List<GoodsConversion> conversions;
+  const GoodsItemsScreen({super.key, required this.products, this.conversions = const []});
+
+  @override
+  State<GoodsItemsScreen> createState() => _GoodsItemsScreenState();
+}
+
+class _GoodsItemsScreenState extends State<GoodsItemsScreen> {
+  final _fb = FirebaseService();
+  StreamSubscription<DatabaseEvent>? _sub;
+  List<GoodsItem> _list = const [];
+  bool _loaded = false;
+
+  DatabaseReference get _node => _fb.storeRef.child(kGoodsItemNode);
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = _node.onValue.listen((ev) {
+      if (!mounted) return;
+      setState(() {
+        _list = goodsItemsFromRaw(ev.snapshot.value)..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        _loaded = true;
+      });
+    }, onError: (_) {
+      if (mounted) setState(() => _loaded = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _delete(GoodsItem it) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xóa định lượng?'),
+        content: Text('Xóa định lượng của "${it.name}".'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xóa')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _node.child(goodsItemKey(it.name)).remove().timeout(const Duration(seconds: 15));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không xóa được: $e')));
+      }
+    }
+  }
+
+  Future<void> _edit([GoodsItem? it]) async {
+    final suggestions = <String>{
+      for (final c in widget.conversions)
+        for (final comp in c.components) comp.name,
+      for (final p in widget.products) p.name,
+    }.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _GoodsItemEditor(initial: it, suggestions: suggestions, node: _node),
+    );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã lưu định lượng')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: context.tc.background,
+      appBar: AppBar(title: const Text('Định lượng hàng / topping')),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _edit(),
+        icon: const Icon(LucideIcons.plus),
+        label: const Text('Thêm định lượng'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        children: [
+          Text(
+            'Hàng ra / về theo cân, vd. Trân châu ra / về theo kg, 1 phần = 35 g. Mỗi phần topping khách chọn thêm và mỗi '
+            'phần có sẵn trong trà (khai ở Bộ quy đổi) được đổi ra kg để so với số cân ra − về.',
+            style: TextStyle(fontSize: 12, color: context.tc.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          if (!_loaded)
+            const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+          else if (_list.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Center(child: Text('Chưa có định lượng nào.', style: TextStyle(color: context.tc.textSecondary))),
+            )
+          else
+            for (final it in _list)
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  title: Text(it.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(goodsItemLabel(it)),
+                  onTap: () => _edit(it),
+                  trailing: IconButton(
+                    tooltip: 'Xóa',
+                    icon: Icon(LucideIcons.trash2, size: 18, color: context.tc.textSecondary),
+                    onPressed: () => _delete(it),
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+const List<String> _kItemUnits = ['kg', 'g', 'l', 'ml', 'túi', 'phần', 'hộp', 'chai', 'cái'];
+
+class _GoodsItemEditor extends StatefulWidget {
+  final GoodsItem? initial;
+  final List<String> suggestions;
+  final DatabaseReference node;
+  const _GoodsItemEditor({required this.initial, required this.suggestions, required this.node});
+
+  @override
+  State<_GoodsItemEditor> createState() => _GoodsItemEditorState();
+}
+
+class _GoodsItemEditorState extends State<_GoodsItemEditor> {
+  late final TextEditingController _name = TextEditingController(text: widget.initial?.name ?? '');
+  final FocusNode _nameFocus = FocusNode();
+  late final TextEditingController _portion =
+      TextEditingController(text: widget.initial == null ? '' : fmtGoodsQty(widget.initial!.portionQty));
+  late String _unit = widget.initial?.unit.isNotEmpty == true ? widget.initial!.unit : 'kg';
+  late String _portionUnit = widget.initial?.portionUnit.isNotEmpty == true ? widget.initial!.portionUnit : 'g';
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _nameFocus.dispose();
+    _portion.dispose();
+    super.dispose();
+  }
+
+  List<String> _unitsWith(String cur) => [..._kItemUnits, if (cur.isNotEmpty && !_kItemUnits.contains(cur)) cur];
+
+  Future<void> _save() async {
+    final name = _name.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (name.isEmpty) {
+      setState(() => _error = 'Nhập tên hàng, vd. Trân châu.');
+      return;
+    }
+    final uc = goodsUnitInfo(_unit).cat;
+    final pc = goodsUnitInfo(_portionUnit).cat;
+    if (uc != GoodsUnitCat.count && pc != uc) {
+      setState(() => _error = 'Ra / về theo $_unit thì 1 phần phải ghi theo '
+          '${uc == GoodsUnitCat.mass ? 'g / kg' : 'ml / l'}.');
+      return;
+    }
+    if (uc == GoodsUnitCat.count && pc != GoodsUnitCat.count) {
+      setState(() => _error = 'Đơn vị 1 phần ($_portionUnit) không đổi được sang $_unit.');
+      return;
+    }
+    final pq = parseGoodsQty(_portion.text);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final nav = Navigator.of(context);
+    try {
+      final key = goodsItemKey(name);
+      final old = widget.initial == null ? null : goodsItemKey(widget.initial!.name);
+      if (old != null && old != key) await widget.node.child(old).remove().timeout(const Duration(seconds: 15));
+      await widget.node.child(key).set({
+        ...GoodsItem(name: name, unit: _unit, portionQty: pq > 0 ? pq : 1, portionUnit: _portionUnit).toMap(),
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
+      }).timeout(const Duration(seconds: 15));
+      nav.pop(true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Không lưu được (mạng chậm hoặc không có quyền): $e';
+        });
+      }
+    }
+  }
+
+  Widget _unitDropdown(String label, String value, ValueChanged<String> onChanged) => DropdownButtonFormField<String>(
+        initialValue: value,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
+        items: [for (final u in _unitsWith(value)) DropdownMenuItem(value: u, child: Text(u))],
+        onChanged: (v) => onChanged(v ?? value),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(widget.initial == null ? 'Thêm định lượng' : 'Sửa định lượng',
+                  style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700, fontSize: 16)),
+              const SizedBox(height: 12),
+              RawAutocomplete<String>(
+                textEditingController: _name,
+                focusNode: _nameFocus,
+                optionsBuilder: (v) {
+                  final q = normalizeGoodsName(v.text);
+                  if (q.isEmpty) return const Iterable<String>.empty();
+                  return widget.suggestions
+                      .where((o) => normalizeGoodsName(o).contains(q) && normalizeGoodsName(o) != q)
+                      .take(8);
+                },
+                fieldViewBuilder: (context, c, focus, _) => TextField(
+                  controller: c,
+                  focusNode: focus,
+                  decoration: const InputDecoration(
+                    labelText: 'Tên hàng (đúng tên topping / món trên POS)',
+                    hintText: 'vd. Trân châu',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                optionsViewBuilder: (context, onSelected, opts) => Align(
+                  alignment: Alignment.topLeft,
+                  child: Material(
+                    elevation: 4,
+                    borderRadius: BorderRadius.circular(8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 240, maxWidth: 420),
+                      child: ListView(
+                        padding: EdgeInsets.zero,
+                        shrinkWrap: true,
+                        children: [
+                          for (final o in opts) ListTile(dense: true, title: Text(o), onTap: () => onSelected(o)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _unitDropdown('Ra / về theo', _unit, (v) => setState(() => _unit = v)),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _portion,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                      textAlign: TextAlign.right,
+                      decoration: const InputDecoration(
+                          labelText: '1 phần =', hintText: '35', border: OutlineInputBorder(), isDense: true),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: _unitDropdown('Đơn vị phần', _portionUnit, (v) => setState(() => _portionUnit = v))),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(_error!, style: TextStyle(color: context.tc.danger, fontSize: 13)),
+                ),
+              FilledButton.icon(
+                onPressed: _busy ? null : _save,
+                icon: _busy
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(LucideIcons.save, size: 18),
+                label: const Text('Lưu định lượng'),
               ),
             ],
           ),
