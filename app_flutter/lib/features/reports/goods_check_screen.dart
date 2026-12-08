@@ -86,6 +86,8 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
   List<_SavedCheck> _recent = const [];
   StreamSubscription<DatabaseEvent>? _docSub;
   StreamSubscription<DatabaseEvent>? _recentSub;
+  StreamSubscription<DatabaseEvent>? _convSub;
+  List<GoodsConversion> _conversions = const [];
   int _loadSeq = 0;
 
   String get _ymd => ReportDateUtils.formatYmd(_date);
@@ -102,6 +104,9 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     _fb.getProductsMap().then((m) {
       if (mounted) setState(() => _products = m);
     }).catchError((_) {});
+    _convSub = _fb.storeRef.child(kGoodsConversionNode).onValue.listen((ev) {
+      if (mounted) setState(() => _conversions = conversionsFromRaw(ev.snapshot.value));
+    }, onError: (_) {});
     _recentSub = _node.orderByChild('businessDate').limitToLast(30).onValue.listen((ev) {
       final v = ev.snapshot.value;
       final list = <_SavedCheck>[];
@@ -125,6 +130,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
   void dispose() {
     _docSub?.cancel();
     _recentSub?.cancel();
+    _convSub?.cancel();
     _noteCtrl.dispose();
     super.dispose();
   }
@@ -142,9 +148,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
         _fb.getStoreBills(startDate: _date, endDate: _date.add(const Duration(days: 1))),
       ]);
       if (!mounted || seq != _loadSeq) return;
-      final shifts = (results[0] as List<CashShiftModel>)
-          .where((s) => _bizYmd(s.openedAt) == _ymd)
-          .toList()
+      final shifts = (results[0] as List<CashShiftModel>).where((s) => _bizYmd(s.openedAt) == _ymd).toList()
         ..sort((a, b) => a.openedAt.compareTo(b.openedAt));
       setState(() {
         _dayShifts = shifts;
@@ -198,9 +202,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
 
   String _bizYmd(int ms) => ReportDateUtils.formatYmd(ReportDateUtils.toUtc7(BusinessDay.shiftMs(ms)));
 
-  String _hhmm(int? ms) => ms == null || ms <= 0
-      ? ''
-      : DateFormat('HH:mm').format(ReportDateUtils.toUtc7(ms));
+  String _hhmm(int? ms) => ms == null || ms <= 0 ? '' : DateFormat('HH:mm').format(ReportDateUtils.toUtc7(ms));
 
   String _shiftLabel(CashShiftModel s) {
     final who = s.staffFullName.isNotEmpty ? s.staffFullName : s.staffUsername;
@@ -268,11 +270,11 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     }
   }
 
-  void _addProduct(ProductModel p) {
-    final id = '${p.id > 0 ? p.id : p.effectiveId}';
-    if (_lines.any((l) => l.productId == id)) return;
+  void _addPick(_Pick p) {
+    final nm = normalizeGoodsName(p.name);
+    if (_lines.any((l) => (p.id.isNotEmpty && l.productId == p.id) || normalizeGoodsName(l.productName) == nm)) return;
     setState(() {
-      _lines = [..._lines, GoodsCheckLine(productId: id, productName: p.name, unit: p.unit)];
+      _lines = [..._lines, GoodsCheckLine(productId: p.id, productName: p.name, unit: p.unit)];
       _dirty = true;
     });
   }
@@ -301,8 +303,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
         'shiftId': _shiftId.isEmpty ? null : _shiftId,
         'shiftLabel': shift != null ? _shiftLabel(shift) : 'Cả ngày',
         'lines': [
-          for (final r in result.rows)
-            {...r.line.toMap(), 'soldQty': r.soldQty, 'diff': r.diff},
+          for (final r in result.rows) {...r.line.toMap(), 'soldQty': r.soldQty, 'diff': r.diff},
         ],
         'note': _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
         'totalDiff': result.totalDiff,
@@ -326,7 +327,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     }
   }
 
-  Color _diffColor(int d) => d == 0 ? context.tc.success : (d > 0 ? context.tc.danger : context.tc.warning);
+  Color _diffColor(num d) => d.abs() < 0.005 ? context.tc.success : (d > 0 ? context.tc.danger : context.tc.warning);
 
   @override
   Widget build(BuildContext context) {
@@ -338,8 +339,8 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     }
     // Cả ngày: chỉ hóa đơn của đúng ngày (đã tải thêm 1 ngày cho ca qua đêm); theo ca: hóa đơn thuộc ca đó
     final sold = _shiftId.isEmpty
-        ? soldQtyLookup(_bills.where((b) => _bizYmd(b.reportTimeMs) == _ymd))
-        : soldQtyLookup(_bills, shiftId: _shiftId, shifts: _dayShifts);
+        ? soldQtyLookup(_bills.where((b) => _bizYmd(b.reportTimeMs) == _ymd), conversions: _conversions)
+        : soldQtyLookup(_bills, shiftId: _shiftId, shifts: _dayShifts, conversions: _conversions);
     final result = evaluateGoodsCheck(_lines, sold);
 
     return PopScope(
@@ -354,7 +355,18 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
       },
       child: Scaffold(
         backgroundColor: context.tc.background,
-        appBar: AppBar(title: const Text('Đối chiếu ra / về hàng')),
+        appBar: AppBar(
+          title: const Text('Đối chiếu ra / về hàng'),
+          actions: [
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => GoodsConversionsScreen(products: _products.values.toList()),
+              )),
+              icon: const Icon(LucideIcons.shuffle, size: 18),
+              label: Text('Quy đổi (${_conversions.length})'),
+            ),
+          ],
+        ),
         body: RefreshIndicator(
           onRefresh: _loadDay,
           child: ListView(
@@ -391,7 +403,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                   ),
                 )
               else ...[
-                for (var i = 0; i < result.rows.length; i++) _buildLineCard(i, result.rows[i]),
+                for (var i = 0; i < result.rows.length; i++) _buildLineCard(i, result.rows[i], sold),
                 _buildTotalCard(result),
               ],
               const SizedBox(height: 12),
@@ -466,7 +478,8 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                 Text('Ngày ${DateFormat('dd/MM/yyyy').format(_date)}',
                     style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700, fontSize: 15)),
                 const Spacer(),
-                if (_loadingBills) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                if (_loadingBills)
+                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                 const SizedBox(width: 4),
                 Icon(LucideIcons.chevronDown, size: 18, color: context.tc.textSecondary),
               ],
@@ -490,25 +503,74 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     );
   }
 
+  /// Gợi ý: hàng quy đổi ngoài thực đơn (vd. Túi chanh tươi) + món trong thực đơn + "Thêm '…'" (hàng tự gõ).
   Widget _buildAddProduct() {
-    final taken = _lines.map((l) => l.productId).toSet();
-    final options = _products.values.where((p) => !taken.contains('${p.id > 0 ? p.id : p.effectiveId}')).toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
-    return Autocomplete<ProductModel>(
+    final takenIds = _lines.map((l) => l.productId).where((x) => x.isNotEmpty).toSet();
+    final takenNames = _lines.map((l) => normalizeGoodsName(l.productName)).toSet();
+    final base = <_Pick>[];
+    final seen = <String>{};
+    for (final c in _conversions) {
+      for (final comp in c.components) {
+        final nm = normalizeGoodsName(comp.name);
+        if (seen.add(nm)) base.add(_Pick(comp.productId, comp.name, null, 'Hàng quy đổi'));
+      }
+    }
+    final prods = _products.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+    for (final p in prods) {
+      final nm = normalizeGoodsName(p.name);
+      if (seen.add(nm)) base.add(_Pick('${p.id > 0 ? p.id : p.effectiveId}', p.name, p.unit, p.category));
+    }
+    return Autocomplete<_Pick>(
       key: ValueKey('add_${_linesGen}_${_lines.length}'),
       displayStringForOption: (p) => p.name,
       optionsBuilder: (v) {
         final q = normalizeGoodsName(v.text);
-        if (q.isEmpty) return const Iterable<ProductModel>.empty();
-        return options.where((p) => normalizeGoodsName(p.name).contains(q)).take(10);
+        if (q.isEmpty) return const Iterable<_Pick>.empty();
+        final list = base
+            .where((p) =>
+                normalizeGoodsName(p.name).contains(q) &&
+                !(p.id.isNotEmpty && takenIds.contains(p.id)) &&
+                !takenNames.contains(normalizeGoodsName(p.name)))
+            .take(10)
+            .toList();
+        final exact = base.any((p) => normalizeGoodsName(p.name) == q) || takenNames.contains(q);
+        if (!exact) {
+          final typed = v.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+          list.add(_Pick('', typed, null, 'hàng ngoài thực đơn', custom: true));
+        }
+        return list;
       },
-      onSelected: _addProduct,
+      optionsViewBuilder: (context, onSelected, options) => Align(
+        alignment: Alignment.topLeft,
+        child: Material(
+          elevation: 4,
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280, maxWidth: 520),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              children: [
+                for (final o in options)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(LucideIcons.plus, size: 16),
+                    title: Text(o.custom ? 'Thêm "${o.name}"' : o.name),
+                    trailing: Text(o.hint ?? '', style: TextStyle(fontSize: 11, color: context.tc.textSecondary)),
+                    onTap: () => onSelected(o),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      onSelected: _addPick,
       fieldViewBuilder: (context, ctrl, focus, onSubmit) => TextField(
         controller: ctrl,
         focusNode: focus,
         decoration: const InputDecoration(
           prefixIcon: Icon(LucideIcons.search, size: 18),
-          hintText: 'Thêm món: gõ tên (vd. trà chanh)',
+          hintText: 'Thêm món: gõ tên (vd. trà chanh, túi chanh tươi)',
           border: OutlineInputBorder(),
           isDense: true,
         ),
@@ -516,7 +578,8 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     );
   }
 
-  Widget _buildLineCard(int i, GoodsCheckRow r) {
+  Widget _buildLineCard(int i, GoodsCheckRow r, SoldLookup sold) {
+    final sources = soldSourcesFor(r.line, sold);
     final l = _lines[i];
     return _card(
       child: Column(
@@ -525,8 +588,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
           Row(
             children: [
               Expanded(
-                child: Text(l.productName,
-                    style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700, fontSize: 15)),
+                child: Text(l.productName, style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700, fontSize: 15)),
               ),
               Text(goodsDiffLabel(r.diff),
                   style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w800, color: _diffColor(r.diff))),
@@ -573,11 +635,19 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
           const SizedBox(height: 8),
           Row(
             children: [
-              _metric('Đã dùng', '${r.usedQty}'),
-              _metric('Bán trên POS', '${r.soldQty}'),
+              _metric('Đã dùng', fmtGoodsQty(r.usedQty)),
+              _metric('Bán trên POS', fmtGoodsQty(r.soldQty)),
               _metric('Chênh lệch', goodsDiffLabel(r.diff), color: _diffColor(r.diff)),
             ],
           ),
+          if (sources.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Bán gồm ${sources.map((x) => x.factor == 1 ? '${fmtGoodsQty(x.qty)} ${x.name}' : '${fmtGoodsQty(x.qty)} ${x.name} × ${fmtGoodsQty(x.factor)}').join(' + ')}',
+                style: TextStyle(fontSize: 11, color: context.tc.textSecondary),
+              ),
+            ),
         ],
       ),
     );
@@ -600,7 +670,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
           children: [
             _metric('Tổng ra', '${r.totalOut}'),
             _metric('Tổng về', '${r.totalReturn}'),
-            _metric('Bán POS', '${r.totalSold}'),
+            _metric('Bán POS', fmtGoodsQty(r.totalSold)),
             _metric('Chênh lệch', goodsDiffLabel(r.totalDiff), color: _diffColor(r.totalDiff)),
           ],
         ),
@@ -651,8 +721,7 @@ class _QtyField extends StatefulWidget {
 }
 
 class _QtyFieldState extends State<_QtyField> {
-  late final TextEditingController _c =
-      TextEditingController(text: widget.initial > 0 ? '${widget.initial}' : '');
+  late final TextEditingController _c = TextEditingController(text: widget.initial > 0 ? '${widget.initial}' : '');
 
   @override
   void dispose() {
@@ -667,8 +736,365 @@ class _QtyFieldState extends State<_QtyField> {
       keyboardType: TextInputType.number,
       inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
       textAlign: TextAlign.right,
-      decoration: InputDecoration(labelText: widget.label, hintText: '0', border: const OutlineInputBorder(), isDense: true),
+      decoration:
+          InputDecoration(labelText: widget.label, hintText: '0', border: const OutlineInputBorder(), isDense: true),
       onChanged: (v) => widget.onChanged(parseGoodsQty(v)),
+    );
+  }
+}
+
+class _Pick {
+  final String id;
+  final String name;
+  final String? unit;
+  final String? hint;
+  final bool custom;
+  const _Pick(this.id, this.name, this.unit, this.hint, {this.custom = false});
+}
+
+/// Bộ quy đổi món gộp: bán 1 món = N × hàng theo dõi (vd. Chanh 1L3 = 2 Túi chanh tươi). Lưu stores/{code}/goods_conversions
+/// (cùng chỗ với web). Đối chiếu ra / về tính số bán của món gộp sang thành phần.
+class GoodsConversionsScreen extends StatefulWidget {
+  final List<ProductModel> products;
+  const GoodsConversionsScreen({super.key, required this.products});
+
+  @override
+  State<GoodsConversionsScreen> createState() => _GoodsConversionsScreenState();
+}
+
+class _GoodsConversionsScreenState extends State<GoodsConversionsScreen> {
+  final _fb = FirebaseService();
+  StreamSubscription<DatabaseEvent>? _sub;
+  List<GoodsConversion> _list = const [];
+  bool _loaded = false;
+
+  DatabaseReference get _node => _fb.storeRef.child(kGoodsConversionNode);
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = _node.onValue.listen((ev) {
+      if (!mounted) return;
+      setState(() {
+        _list = conversionsFromRaw(ev.snapshot.value)
+          ..sort((a, b) => a.productName.toLowerCase().compareTo(b.productName.toLowerCase()));
+        _loaded = true;
+      });
+    }, onError: (_) {
+      if (mounted) setState(() => _loaded = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _delete(GoodsConversion c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xóa quy đổi?'),
+        content: Text('Xóa bộ quy đổi của "${c.productName}".'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xóa')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _node.child(conversionKey(c.productId, c.productName)).remove().timeout(const Duration(seconds: 15));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không xóa được: $e')));
+      }
+    }
+  }
+
+  Future<void> _edit([GoodsConversion? c]) async {
+    final suggestions = <String>{
+      for (final x in _list)
+        for (final comp in x.components) comp.name,
+      for (final p in widget.products) p.name,
+    }.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _ConversionEditor(
+        initial: c,
+        products: widget.products,
+        suggestions: suggestions,
+        node: _node,
+      ),
+    );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã lưu bộ quy đổi')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: context.tc.background,
+      appBar: AppBar(title: const Text('Bộ quy đổi món gộp')),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _edit(),
+        icon: const Icon(LucideIcons.plus),
+        label: const Text('Thêm quy đổi'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        children: [
+          Text(
+            'Món bán là gộp của hàng ra / về, vd. bán 1 Chanh 1L3 = 2 Túi chanh tươi. Khi đối chiếu, số bán của món gộp được '
+            'tính sang thành phần (nhân hệ số), không tính cho chính món đó.',
+            style: TextStyle(fontSize: 12, color: context.tc.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          if (!_loaded)
+            const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+          else if (_list.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Center(child: Text('Chưa có quy đổi nào.', style: TextStyle(color: context.tc.textSecondary))),
+            )
+          else
+            for (final c in _list)
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  title: Text('1 ${c.productName}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text('= ${c.components.map((x) => '${fmtGoodsQty(x.qty)} ${x.name}').join(' + ')}'),
+                  onTap: () => _edit(c),
+                  trailing: IconButton(
+                    tooltip: 'Xóa',
+                    icon: Icon(LucideIcons.trash2, size: 18, color: context.tc.textSecondary),
+                    onPressed: () => _delete(c),
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CompDraft {
+  final TextEditingController qty;
+  final TextEditingController name;
+  final FocusNode nameFocus = FocusNode();
+  _CompDraft(String q, String n)
+      : qty = TextEditingController(text: q),
+        name = TextEditingController(text: n);
+  void dispose() {
+    qty.dispose();
+    name.dispose();
+    nameFocus.dispose();
+  }
+}
+
+class _ConversionEditor extends StatefulWidget {
+  final GoodsConversion? initial;
+  final List<ProductModel> products;
+  final List<String> suggestions;
+  final DatabaseReference node;
+  const _ConversionEditor(
+      {required this.initial, required this.products, required this.suggestions, required this.node});
+
+  @override
+  State<_ConversionEditor> createState() => _ConversionEditorState();
+}
+
+class _ConversionEditorState extends State<_ConversionEditor> {
+  late final TextEditingController _product = TextEditingController(text: widget.initial?.productName ?? '');
+  final FocusNode _productFocus = FocusNode();
+  late final List<_CompDraft> _comps = widget.initial == null
+      ? [_CompDraft('', '')]
+      : [for (final c in widget.initial!.components) _CompDraft(fmtGoodsQty(c.qty), c.name)];
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _product.dispose();
+    _productFocus.dispose();
+    for (final c in _comps) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  ProductModel? _menu(String name) {
+    final n = normalizeGoodsName(name);
+    for (final p in widget.products) {
+      if (normalizeGoodsName(p.name) == n) return p;
+    }
+    return null;
+  }
+
+  String _idOf(ProductModel p) => '${p.id > 0 ? p.id : p.effectiveId}';
+
+  Future<void> _save() async {
+    final prod = _menu(_product.text);
+    if (prod == null) {
+      setState(() => _error = 'Chọn món bán có trong thực đơn (gõ đúng tên món).');
+      return;
+    }
+    final comps = <GoodsConversionComponent>[];
+    for (final c in _comps) {
+      final name = c.name.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+      final q = parseGoodsFactor(c.qty.text);
+      if (name.isEmpty || q <= 0) continue;
+      final m = _menu(name);
+      comps.add(GoodsConversionComponent(name: name, productId: m == null ? '' : _idOf(m), qty: q));
+    }
+    if (comps.isEmpty) {
+      setState(() => _error = 'Thêm ít nhất 1 thành phần có số lượng > 0.');
+      return;
+    }
+    if (comps.any((c) => normalizeGoodsName(c.name) == normalizeGoodsName(prod.name))) {
+      setState(() => _error = 'Thành phần không được trùng chính món bán.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final nav = Navigator.of(context);
+    try {
+      final key = conversionKey(_idOf(prod), prod.name);
+      final old = widget.initial == null ? null : conversionKey(widget.initial!.productId, widget.initial!.productName);
+      if (old != null && old != key) await widget.node.child(old).remove().timeout(const Duration(seconds: 15));
+      await widget.node.child(key).set({
+        'productId': _idOf(prod),
+        'productName': prod.name,
+        'components': [for (final c in comps) c.toMap()],
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
+      }).timeout(const Duration(seconds: 15));
+      nav.pop(true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Không lưu được (mạng chậm hoặc không có quyền): $e';
+        });
+      }
+    }
+  }
+
+  Widget _suggestField(
+      TextEditingController ctrl, FocusNode focusNode, List<String> options, String label, String hint) {
+    return RawAutocomplete<String>(
+      textEditingController: ctrl,
+      focusNode: focusNode,
+      optionsBuilder: (v) {
+        final q = normalizeGoodsName(v.text);
+        if (q.isEmpty) return const Iterable<String>.empty();
+        return options.where((o) => normalizeGoodsName(o).contains(q) && normalizeGoodsName(o) != q).take(8);
+      },
+      fieldViewBuilder: (context, c, focus, _) => TextField(
+        controller: c,
+        focusNode: focus,
+        decoration:
+            InputDecoration(labelText: label, hintText: hint, border: const OutlineInputBorder(), isDense: true),
+      ),
+      optionsViewBuilder: (context, onSelected, opts) => Align(
+        alignment: Alignment.topLeft,
+        child: Material(
+          elevation: 4,
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240, maxWidth: 420),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              children: [for (final o in opts) ListTile(dense: true, title: Text(o), onTap: () => onSelected(o))],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final productNames = widget.products.map((p) => p.name).toSet().toList()..sort();
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(widget.initial == null ? 'Thêm quy đổi' : 'Sửa quy đổi',
+                  style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700, fontSize: 16)),
+              const SizedBox(height: 12),
+              _suggestField(_product, _productFocus, productNames, 'Món bán (trong thực đơn)', 'vd. Chanh 1L3'),
+              const SizedBox(height: 12),
+              Text('Bằng', style: TextStyle(color: context.tc.textSecondary)),
+              const SizedBox(height: 6),
+              for (var i = 0; i < _comps.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 80,
+                        child: TextField(
+                          controller: _comps[i].qty,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          textAlign: TextAlign.right,
+                          decoration:
+                              const InputDecoration(labelText: 'SL', border: OutlineInputBorder(), isDense: true),
+                        ),
+                      ),
+                      const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: Text('×')),
+                      Expanded(
+                        child: _suggestField(_comps[i].name, _comps[i].nameFocus, widget.suggestions, 'Hàng theo dõi',
+                            'vd. Túi chanh tươi'),
+                      ),
+                      if (_comps.length > 1)
+                        IconButton(
+                          icon: const Icon(LucideIcons.trash2, size: 18),
+                          onPressed: () {
+                            final removed = _comps[i];
+                            setState(() => _comps.removeAt(i));
+                            // Bỏ ô sau khi khung hình đã gỡ TextField (dùng controller đã hủy sẽ lỗi)
+                            WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _comps.add(_CompDraft('', ''))),
+                  icon: const Icon(LucideIcons.plus, size: 16),
+                  label: const Text('Thêm thành phần'),
+                ),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(_error!, style: TextStyle(color: context.tc.danger, fontSize: 13)),
+                ),
+              FilledButton.icon(
+                onPressed: _busy ? null : _save,
+                icon: _busy
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(LucideIcons.save, size: 18),
+                label: const Text('Lưu quy đổi'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

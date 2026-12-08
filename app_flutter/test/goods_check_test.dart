@@ -16,7 +16,9 @@ BillModel _bill(String id, List<Map<String, dynamic>> items, {String status = 'P
       'finalAmount': 10000,
       'paymentMethod': 'CASH',
       'shiftId': shiftId,
-      'items': [for (final i in items) {'price': 10000, ...i}],
+      'items': [
+        for (final i in items) {'price': 10000, ...i}
+      ],
     }, id);
 
 void main() {
@@ -25,12 +27,18 @@ void main() {
       {'productId': 5, 'name': 'Trà chanh', 'quantity': 3},
       {'productId': 7, 'name': 'Trà tắc', 'quantity': 1},
     ]),
-    _bill('b2', [
-      {'productId': 5, 'name': 'Trà chanh', 'quantity': 2},
-    ], shiftId: 'S2'),
-    _bill('b3', [
-      {'productId': 5, 'name': 'Trà chanh', 'quantity': 10},
-    ], status: 'CANCELLED'),
+    _bill(
+        'b2',
+        [
+          {'productId': 5, 'name': 'Trà chanh', 'quantity': 2},
+        ],
+        shiftId: 'S2'),
+    _bill(
+        'b3',
+        [
+          {'productId': 5, 'name': 'Trà chanh', 'quantity': 10},
+        ],
+        status: 'CANCELLED'),
     _bill('b4', [
       {'productId': 0, 'name': 'Bánh tráng', 'quantity': 4},
     ]),
@@ -75,5 +83,81 @@ void main() {
     });
     expect(l.length, 1);
     expect([l.single.productId, l.single.outQty, l.single.returnQty], ['5', 3, 1]);
+  });
+
+  test('bộ quy đổi: Chanh 1L3 = 2 Túi chanh tươi (khớp web)', () {
+    final b = [
+      _bill('c1', [
+        {'productId': 20, 'name': 'Chanh 1L3', 'quantity': 4},
+        {'productId': 21, 'name': 'Túi chanh tươi', 'quantity': 1},
+      ]),
+      _bill('c2', [
+        {'productId': 22, 'name': 'Trà chanh ly', 'quantity': 3},
+      ]),
+    ];
+    final conversions = conversionsFromRaw({
+      'p_20': {
+        'productId': '20',
+        'productName': 'Chanh 1L3',
+        'components': [
+          {'name': 'Túi chanh tươi', 'productId': '21', 'qty': 2},
+        ],
+      },
+      'p_22': {
+        'productId': '22',
+        'productName': 'Trà chanh ly',
+        'components': [
+          {'name': 'Túi chanh tươi', 'productId': '21', 'qty': 0.5},
+        ],
+      },
+      'bad': {
+        'productId': '9',
+        'productName': 'X',
+        'components': [
+          {'name': 'Y', 'qty': 0},
+        ],
+      },
+    });
+    expect(conversions.length, 2);
+    final sold = soldQtyLookup(b, conversions: conversions);
+    final r = evaluateGoodsCheck([
+      GoodsCheckLine(productId: '21', productName: 'Túi chanh tươi', outQty: 12, returnQty: 1),
+      GoodsCheckLine(productId: '20', productName: 'Chanh 1L3'),
+    ], sold);
+    expect([r.rows[0].soldQty, r.rows[0].usedQty, r.rows[0].diff], [10.5, 11, 0.5]);
+    expect(r.rows[1].soldQty, 0);
+    expect(goodsDiffLabel(r.rows[0].diff), 'Thiếu 0,5');
+    expect(
+      soldSourcesFor(r.rows[0].line, sold).map((x) => [x.name, x.qty, x.factor]).toList(),
+      [
+        ['Chanh 1L3', 4, 2],
+        ['Túi chanh tươi', 1, 1],
+        ['Trà chanh ly', 3, 0.5],
+      ],
+    );
+    final r2 = evaluateGoodsCheck(
+      [GoodsCheckLine(productId: '', productName: 'túi chanh tươi', outQty: 11)],
+      soldQtyLookup(b.take(1),
+          conversions: conversionsFromRaw([
+            {
+              'productName': 'Chanh 1L3',
+              'components': [
+                {'name': 'Túi Chanh Tươi', 'qty': 2},
+              ],
+            },
+          ])),
+    );
+    expect([r2.rows.single.soldQty, r2.rows.single.diff], [9, 2]);
+  });
+
+  test('tiện ích quy đổi', () {
+    expect(conversionKey('20', 'Chanh 1L3'), 'p_20');
+    expect(conversionKey('', 'Chanh 1L3'), 'n_chanh 1l3');
+    expect(parseGoodsFactor('0,5'), 0.5);
+    expect(parseGoodsFactor('2'), 2);
+    expect(parseGoodsFactor('abc'), 0);
+    expect(fmtGoodsQty(10.5), '10,5');
+    expect(fmtGoodsQty(3), '3');
+    expect(fmtGoodsQty(1 / 3), '0,33');
   });
 }

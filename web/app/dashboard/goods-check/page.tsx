@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ref, onValue, set, query, orderByChild, limitToLast } from "firebase/database";
+import { ref, onValue, set, remove, query, orderByChild, limitToLast } from "firebase/database";
 import { db } from "@/lib/firebase";
 import { useDashboardData } from "@/lib/data-context";
 import { useAuth, canAccessRoute } from "@/lib/auth";
@@ -17,9 +17,16 @@ import {
   normalizeName,
   parseQty,
   soldQtyLookup,
+  soldSourcesFor,
+  fmtQty,
+  parseFactor,
+  conversionKey,
+  conversionsFromRaw,
+  GOODS_CONVERSION_NODE,
+  type GoodsConversion,
   type GoodsCheckLine,
 } from "@/lib/goods-check";
-import { ArrowLeftRight, Plus, Save, Trash2, Search, History, Copy } from "lucide-react";
+import { ArrowLeftRight, Plus, Save, Trash2, Search, History, Copy, Shuffle, Pencil, X } from "lucide-react";
 
 interface SavedCheck {
   id: string;
@@ -40,7 +47,7 @@ const hhmm = (ms?: number) =>
     ? new Date(ms).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" })
     : "";
 
-const diffColor = (d: number) => (d === 0 ? "var(--success)" : d > 0 ? "#C93B2B" : "#B7791F");
+const diffColor = (d: number) => (Math.abs(d) < 0.005 ? "var(--success)" : d > 0 ? "#C93B2B" : "#B7791F");
 
 export default function GoodsCheckPage() {
   const { user } = useAuth();
@@ -70,6 +77,7 @@ function GoodsCheckContent() {
   const [savedDoc, setSavedDoc] = useState<SavedCheck | null>(null);
   const [recent, setRecent] = useState<SavedCheck[]>([]);
   const [search, setSearch] = useState("");
+  const [conversions, setConversions] = useState<GoodsConversion[]>([]);
 
   const checkId = goodsCheckId(date, shiftId || null);
 
@@ -106,8 +114,8 @@ function GoodsCheckContent() {
     enabled: !!storeCode,
   });
   const sold = useMemo(
-    () => soldQtyLookup(bills, { shiftId: shiftId || null, shifts: dayShifts }),
-    [bills, shiftId, dayShifts],
+    () => soldQtyLookup(bills, { shiftId: shiftId || null, shifts: dayShifts, conversions }),
+    [bills, shiftId, dayShifts, conversions],
   );
   const result = useMemo(() => evaluateGoodsCheck(lines, sold), [lines, sold]);
 
@@ -175,18 +183,48 @@ function GoodsCheckContent() {
     return () => unsub();
   }, [storeCode]);
 
+  useEffect(() => {
+    if (!storeCode) return;
+    const unsub = onValue(
+      ref(db, `stores/${storeCode}/${GOODS_CONVERSION_NODE}`),
+      (snap) => setConversions(conversionsFromRaw(snap.val())),
+      () => setConversions([]),
+    );
+    return () => unsub();
+  }, [storeCode]);
+
   const storeProducts = useMemo(
     () => products.filter((p) => !p.storeCode || p.storeCode === storeCode),
     [products, storeCode],
   );
+  // Gợi ý: món trong thực đơn + hàng theo dõi ngoài thực đơn đã khai trong bộ quy đổi (vd. Túi chanh tươi)
   const matches = useMemo(() => {
     const q = normalizeName(search);
     if (!q) return [];
-    const taken = new Set(lines.map((l) => l.productId || normalizeName(l.productName)));
-    return storeProducts
-      .filter((p) => normalizeName(p.name).includes(q) && !taken.has(String(p.id)))
-      .slice(0, 8);
-  }, [search, storeProducts, lines]);
+    const takenIds = new Set(lines.map((l) => l.productId).filter(Boolean));
+    const takenNames = new Set(lines.map((l) => normalizeName(l.productName)));
+    const out: Array<{ id: string; name: string; unit?: string; category?: string }> = [];
+    const seen = new Set<string>();
+    for (const c of conversions) {
+      for (const comp of c.components) {
+        const nm = normalizeName(comp.name);
+        if (!nm.includes(q) || seen.has(nm) || takenNames.has(nm) || (comp.productId && takenIds.has(comp.productId))) continue;
+        seen.add(nm);
+        out.push({ id: comp.productId || "", name: comp.name, category: "Hàng quy đổi" });
+      }
+    }
+    for (const p of storeProducts) {
+      const nm = normalizeName(p.name);
+      if (!nm.includes(q) || seen.has(nm) || takenIds.has(String(p.id)) || takenNames.has(nm)) continue;
+      seen.add(nm);
+      out.push({ id: String(p.id), name: p.name, unit: p.unit, category: p.category });
+    }
+    return out.slice(0, 10);
+  }, [search, storeProducts, lines, conversions]);
+  const canAddCustom = useMemo(() => {
+    const q = normalizeName(search);
+    return q.length > 0 && !matches.some((m) => normalizeName(m.name) === q) && !lines.some((l) => normalizeName(l.productName) === q);
+  }, [search, matches, lines]);
 
   const updateLine = (i: number, patch: Partial<GoodsCheckLine>) => {
     setLines((prev) => prev.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
@@ -314,7 +352,7 @@ function GoodsCheckContent() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            {matches.length > 0 && (
+            {(matches.length > 0 || canAddCustom) && (
               <div
                 className="card"
                 style={{ position: "absolute", zIndex: 20, top: "calc(100% + 4px)", left: 0, right: 0, padding: "4px", maxHeight: "280px", overflowY: "auto" }}
@@ -330,6 +368,16 @@ function GoodsCheckContent() {
                     <span style={{ marginLeft: "auto", color: "var(--muted)", fontSize: "12px" }}>{p.category}</span>
                   </button>
                 ))}
+                {canAddCustom && (
+                  <button
+                    type="button"
+                    onClick={() => addProduct({ id: "", name: search.trim().replace(/\s+/g, " ") })}
+                    style={{ display: "flex", width: "100%", gap: "8px", alignItems: "center", padding: "8px 10px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left", color: "var(--text)", fontSize: "14px" }}
+                  >
+                    <Plus size={14} /> Thêm &ldquo;{search.trim()}&rdquo;
+                    <span style={{ marginLeft: "auto", color: "var(--muted)", fontSize: "12px" }}>hàng ngoài thực đơn</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -385,8 +433,18 @@ function GoodsCheckContent() {
                         onChange={(e) => updateLine(i, { returnQty: parseQty(e.target.value) })}
                       />
                     </td>
-                    <td style={num}>{r.usedQty}</td>
-                    <td style={num}>{r.soldQty}</td>
+                    <td style={num}>{fmtQty(r.usedQty)}</td>
+                    <td style={num}>
+                      {fmtQty(r.soldQty)}
+                      {(() => {
+                        const src = soldSourcesFor(r, sold);
+                        return src.length > 0 ? (
+                          <div style={{ fontSize: "11px", color: "var(--muted)", whiteSpace: "normal", maxWidth: "200px", marginLeft: "auto" }}>
+                            gồm {src.map((x) => (x.factor === 1 ? `${fmtQty(x.qty)} ${x.name}` : `${fmtQty(x.qty)} ${x.name} × ${fmtQty(x.factor)}`)).join(" + ")}
+                          </div>
+                        ) : null;
+                      })()}
+                    </td>
                     <td style={{ ...num, fontWeight: 700, color: diffColor(r.diff) }}>{diffLabel(r.diff)}</td>
                     <td style={{ ...cell, width: "40px" }}>
                       <button
@@ -407,8 +465,8 @@ function GoodsCheckContent() {
                   <td style={cell}>Tổng</td>
                   <td style={num}>{result.totalOut}</td>
                   <td style={num}>{result.totalReturn}</td>
-                  <td style={num}>{result.totalUsed}</td>
-                  <td style={num}>{result.totalSold}</td>
+                  <td style={num}>{fmtQty(result.totalUsed)}</td>
+                  <td style={num}>{fmtQty(result.totalSold)}</td>
                   <td style={{ ...num, color: diffColor(result.totalDiff) }}>{diffLabel(result.totalDiff)}</td>
                   <td style={cell} />
                 </tr>
@@ -444,6 +502,8 @@ function GoodsCheckContent() {
         </div>
       </div>
 
+      <ConversionsCard storeCode={storeCode} conversions={conversions} products={storeProducts} />
+
       <div className="card" style={{ padding: "16px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px", fontWeight: 700 }}>
           <History size={16} /> Phiếu gần đây
@@ -473,6 +533,224 @@ function GoodsCheckContent() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+interface CompDraft {
+  name: string;
+  productId: string;
+  qty: string;
+}
+
+/** Bộ quy đổi: món bán là gộp của hàng theo dõi (vd. Chanh 1L3 = 2 Túi chanh tươi). */
+function ConversionsCard({
+  storeCode,
+  conversions,
+  products,
+}: {
+  storeCode: string;
+  conversions: GoodsConversion[];
+  products: Array<{ id: string; name: string }>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [editKey, setEditKey] = useState<string | null>(null);
+  const [productName, setProductName] = useState("");
+  const [comps, setComps] = useState<CompDraft[]>([{ name: "", productId: "", qty: "" }]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  const productByName = useMemo(() => {
+    const m = new Map<string, { id: string; name: string }>();
+    for (const p of products) m.set(normalizeName(p.name), p);
+    return m;
+  }, [products]);
+  const componentSuggestions = useMemo(() => {
+    const names = new Set<string>();
+    for (const c of conversions) for (const comp of c.components) names.add(comp.name);
+    for (const p of products) names.add(p.name);
+    return Array.from(names).sort((a, b) => a.localeCompare(b, "vi"));
+  }, [conversions, products]);
+
+  const reset = () => {
+    setEditKey(null);
+    setProductName("");
+    setComps([{ name: "", productId: "", qty: "" }]);
+    setMsg("");
+  };
+  const startEdit = (c: GoodsConversion) => {
+    setOpen(true);
+    setEditKey(conversionKey(c.productId, c.productName));
+    setProductName(c.productName);
+    setComps(c.components.map((x) => ({ name: x.name, productId: x.productId || "", qty: fmtQty(x.qty) })));
+    setMsg("");
+  };
+
+  const save = async () => {
+    const prod = productByName.get(normalizeName(productName));
+    if (!prod) {
+      setMsg("Chọn món bán có trong thực đơn (gõ đúng tên món).");
+      return;
+    }
+    const components = comps
+      .map((c) => {
+        const name = c.name.trim().replace(/\s+/g, " ");
+        const menu = productByName.get(normalizeName(name));
+        return { name, productId: menu ? String(menu.id) : "", qty: parseFactor(c.qty) };
+      })
+      .filter((c) => c.name && c.qty > 0);
+    if (components.length === 0) {
+      setMsg("Thêm ít nhất 1 thành phần có số lượng > 0.");
+      return;
+    }
+    if (components.some((c) => normalizeName(c.name) === normalizeName(prod.name))) {
+      setMsg("Thành phần không được trùng chính món bán.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const key = conversionKey(String(prod.id), prod.name);
+      if (editKey && editKey !== key) await remove(ref(db, `stores/${storeCode}/${GOODS_CONVERSION_NODE}/${editKey}`));
+      await set(ref(db, `stores/${storeCode}/${GOODS_CONVERSION_NODE}/${key}`), {
+        productId: String(prod.id),
+        productName: prod.name,
+        components: components.map((c) => ({ name: c.name, ...(c.productId ? { productId: c.productId } : {}), qty: c.qty })),
+        updatedAt: Date.now(),
+      });
+      reset();
+      setMsg("Đã lưu bộ quy đổi.");
+    } catch (e) {
+      setMsg(`Không lưu được: ${(e as Error).message || e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const del = async (c: GoodsConversion) => {
+    if (!confirm(`Xóa bộ quy đổi của "${c.productName}"?`)) return;
+    try {
+      await remove(ref(db, `stores/${storeCode}/${GOODS_CONVERSION_NODE}/${conversionKey(c.productId, c.productName)}`));
+    } catch (e) {
+      setMsg(`Không xóa được: ${(e as Error).message || e}`);
+    }
+  };
+
+  return (
+    <div className="card" style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "10px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, flexWrap: "wrap" }}>
+        <Shuffle size={16} /> Bộ quy đổi món gộp ({conversions.length})
+        <button
+          type="button"
+          className="btn-secondary btn-sm"
+          style={{ marginLeft: "auto" }}
+          onClick={() => {
+            if (open) reset();
+            setOpen(!open);
+          }}
+        >
+          {open ? <X size={14} /> : <Plus size={14} />} {open ? "Đóng" : "Thêm quy đổi"}
+        </button>
+      </div>
+      <div style={{ fontSize: "12px", color: "var(--muted)" }}>
+        Món bán là gộp của hàng ra / về, vd. bán 1 <b>Chanh 1L3</b> = 2 <b>Túi chanh tươi</b>. Khi đối chiếu, số bán của món gộp
+        được tính sang thành phần (nhân hệ số), không tính cho chính món đó.
+      </div>
+
+      <datalist id="goods-conv-products">
+        {products.map((p) => (
+          <option key={p.id} value={p.name} />
+        ))}
+      </datalist>
+      <datalist id="goods-conv-components">
+        {componentSuggestions.map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
+
+      {open && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "12px", borderRadius: "10px", background: "var(--bg)", border: "1px solid var(--border)" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            <span className="field-label">Món bán (trong thực đơn)</span>
+            <input
+              className="input-field"
+              list="goods-conv-products"
+              placeholder="vd. Chanh 1L3"
+              value={productName}
+              onChange={(e) => setProductName(e.target.value)}
+            />
+          </label>
+          <span className="field-label">Bằng</span>
+          {comps.map((c, i) => (
+            <div key={i} style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+              <input
+                className="input-field"
+                style={{ width: "90px", textAlign: "right" }}
+                inputMode="decimal"
+                placeholder="SL"
+                value={c.qty}
+                onChange={(e) => setComps((prev) => prev.map((x, idx) => (idx === i ? { ...x, qty: e.target.value } : x)))}
+              />
+              <span style={{ color: "var(--muted)" }}>×</span>
+              <input
+                className="input-field"
+                style={{ flex: 1, minWidth: "180px" }}
+                list="goods-conv-components"
+                placeholder="Hàng theo dõi, vd. Túi chanh tươi"
+                value={c.name}
+                onChange={(e) => setComps((prev) => prev.map((x, idx) => (idx === i ? { ...x, name: e.target.value } : x)))}
+              />
+              {comps.length > 1 && (
+                <button
+                  type="button"
+                  className="btn-icon"
+                  aria-label="Bỏ thành phần"
+                  onClick={() => setComps((prev) => prev.filter((_, idx) => idx !== i))}
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
+            </div>
+          ))}
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => setComps((prev) => [...prev, { name: "", productId: "", qty: "" }])}
+            >
+              <Plus size={14} /> Thêm thành phần
+            </button>
+            <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={save}>
+              <Save size={14} /> {busy ? "Đang lưu…" : editKey ? "Lưu thay đổi" : "Lưu quy đổi"}
+            </button>
+          </div>
+        </div>
+      )}
+      {msg && <div style={{ fontSize: "13px", color: "var(--subtext)" }}>{msg}</div>}
+
+      {conversions.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          {conversions
+            .slice()
+            .sort((a, b) => a.productName.localeCompare(b.productName, "vi"))
+            .map((c) => (
+              <div
+                key={conversionKey(c.productId, c.productName)}
+                style={{ display: "flex", gap: "8px", alignItems: "center", padding: "8px 0", borderBottom: "1px solid var(--border)", flexWrap: "wrap" }}
+              >
+                <span style={{ fontWeight: 600 }}>1 {c.productName}</span>
+                <span style={{ color: "var(--subtext)", flex: 1, minWidth: "160px" }}>
+                  = {c.components.map((x) => `${fmtQty(x.qty)} ${x.name}`).join(" + ")}
+                </span>
+                <button type="button" className="btn-icon" aria-label={`Sửa ${c.productName}`} onClick={() => startEdit(c)}>
+                  <Pencil size={15} />
+                </button>
+                <button type="button" className="btn-icon" aria-label={`Xóa ${c.productName}`} onClick={() => del(c)}>
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            ))}
+        </div>
+      )}
     </div>
   );
 }
