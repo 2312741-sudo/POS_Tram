@@ -254,8 +254,100 @@ double parseGoodsQty(Object? input) {
   return n.isFinite && n > 0 ? _round3(n) : 0;
 }
 
-/// Hệ số / định lượng (vd. 0,5 / 35) — 0 nếu sai
-double parseGoodsFactor(Object? input) => parseGoodsQty(input);
+/// Hệ số / định lượng (vd. 0,5 / 35, được phép tính) — 0 nếu sai
+double parseGoodsFactor(Object? input) => parseGoodsQtyInput(input);
+
+// ==================== Ô NHẬP CÓ PHÉP TÍNH ====================
+// Gõ "2,5+1,2", "3x0,5", "10-2*3", "(1+2):3" → ra số cuối. Số theo cách gõ của parseGoodsQty (2,5 = hai phẩy năm).
+// Phép: + − (- hoặc −), nhân (* x × ·), chia (/ : ÷), ngoặc ( ). Khớp web evalQtyExpr.
+final RegExp _exprOpRe = RegExp(r'[+\-−*x×·/:÷()]');
+
+/// Ô nhập có phép tính (không chỉ là 1 số)
+bool isGoodsQtyExpr(Object? input) => _exprOpRe.hasMatch((input ?? '').toString().trim().toLowerCase());
+
+/// Tính ô nhập: số hoặc phép tính → kết quả (làm tròn 3 số lẻ); rỗng = 0; sai / chia 0 = null
+double? evalGoodsQtyExpr(Object? input) {
+  final src = (input ?? '').toString().replaceAll(RegExp(r'\s'), '').toLowerCase();
+  if (src.isEmpty) return 0;
+  final toks = <String>[];
+  final numRe = RegExp(r'^[0-9.,]+');
+  var i = 0;
+  while (i < src.length) {
+    final m = numRe.firstMatch(src.substring(i));
+    if (m != null) {
+      toks.add(m.group(0)!);
+      i += m.group(0)!.length;
+      continue;
+    }
+    final c = src[i];
+    if ('+-−'.contains(c)) {
+      toks.add(c == '+' ? '+' : '-');
+    } else if ('*x×·'.contains(c)) {
+      toks.add('*');
+    } else if ('/:÷'.contains(c)) {
+      toks.add('/');
+    } else if (c == '(' || c == ')') {
+      toks.add(c);
+    } else {
+      return null;
+    }
+    i++;
+  }
+  var pos = 0;
+  String? peek() => pos < toks.length ? toks[pos] : null;
+  late double? Function() expr;
+  double? factor() {
+    final t = peek();
+    if (t == '-' || t == '+') {
+      pos++;
+      final v = factor();
+      return v == null ? null : (t == '-' ? -v : v);
+    }
+    if (t == '(') {
+      pos++;
+      final v = expr();
+      if (v == null || peek() != ')') return null;
+      pos++;
+      return v;
+    }
+    if (t == null || '+-*/()'.contains(t)) return null;
+    pos++;
+    if (!RegExp(r'[0-9]').hasMatch(t)) return null;
+    return parseGoodsQty(t);
+  }
+
+  double? term() {
+    var v = factor();
+    while (v != null && (peek() == '*' || peek() == '/')) {
+      final op = toks[pos++];
+      final r = factor();
+      if (r == null) return null;
+      if (op == '/' && r == 0) return null;
+      v = op == '*' ? v * r : v / r;
+    }
+    return v;
+  }
+
+  expr = () {
+    var v = term();
+    while (v != null && (peek() == '+' || peek() == '-')) {
+      final op = toks[pos++];
+      final r = term();
+      if (r == null) return null;
+      v = op == '+' ? v + r : v - r;
+    }
+    return v;
+  };
+  final v = expr();
+  if (v == null || pos != toks.length || !v.isFinite) return null;
+  return _round3(v);
+}
+
+/// Số từ ô nhập (được phép tính); sai hoặc âm = 0
+double parseGoodsQtyInput(Object? input) {
+  final v = evalGoodsQtyExpr(input);
+  return v != null && v > 0 ? v : 0;
+}
 
 /// Hiển thị số lượng: số nguyên giữ nguyên, số lẻ tối đa 3 chữ số (dấu phẩy) — khớp web fmtQty.
 String fmtGoodsQty(num n) {

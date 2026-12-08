@@ -15,7 +15,9 @@ import {
   goodsCheckId,
   linesFromDoc,
   normalizeName,
-  parseQty,
+  parseQtyInput,
+  evalQtyExpr,
+  isQtyExpr,
   soldQtyLookup,
   soldSourcesFor,
   fmtQty,
@@ -57,21 +59,42 @@ const hhmm = (ms?: number) =>
 
 const diffColor = (d: number) => (Math.abs(d) < 0.0005 ? "var(--success)" : d > 0 ? "#C93B2B" : "#B7791F");
 
-/** Ô nhập số (được số lẻ: 2,5) — giữ đúng chữ đang gõ, chỉ báo số đã đọc ra */
+/**
+ * Ô nhập số — được số lẻ (2,5) và phép tính (2,5+1,2 · 3x0,5 · 10-2 · 12:4). Đang gõ phép tính thì hiện "= kết quả"
+ * bên dưới; rời ô thì thay phép tính bằng số cuối.
+ */
 function QtyInput({ value, onValue, style }: { value: number; onValue: (n: number) => void; style?: React.CSSProperties }) {
   const [text, setText] = useState(value ? fmtQty(value) : "");
+  const isExpr = isQtyExpr(text);
+  const res = isExpr ? evalQtyExpr(text) : null;
   return (
-    <input
-      className="input-field"
-      style={style}
-      inputMode="decimal"
-      value={text}
-      placeholder="0"
-      onChange={(e) => {
-        setText(e.target.value);
-        onValue(parseQty(e.target.value));
-      }}
-    />
+    <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-end", gap: "2px" }}>
+      <input
+        className="input-field"
+        style={{ ...style, ...(isExpr && res == null ? { borderColor: "#C93B2B" } : {}) }}
+        value={text}
+        placeholder="0"
+        title="Gõ số hoặc phép tính, vd. 2,5+1,2 hoặc 3x0,5"
+        onChange={(e) => {
+          setText(e.target.value);
+          onValue(parseQtyInput(e.target.value));
+        }}
+        onBlur={() => {
+          if (!isExpr || res == null) return;
+          const n = Math.max(0, res);
+          setText(n ? fmtQty(n) : "");
+          onValue(n);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
+      />
+      {isExpr && (
+        <span style={{ fontSize: "11px", color: res == null || res < 0 ? "#C93B2B" : "var(--muted)" }}>
+          {res == null ? "Phép tính chưa đúng" : res < 0 ? `= ${fmtQty(res)} (âm → 0)` : `= ${fmtQty(res)}`}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -660,7 +683,7 @@ function GoodsItemsCard({
     const nm = name.trim().replace(/\s+/g, " ");
     const u = unit.trim();
     const pu = portionUnit.trim() || u;
-    const pq = parseQty(portionQty) || 1;
+    const pq = parseQtyInput(portionQty) || 1;
     if (!nm) {
       setMsg("Nhập tên hàng, vd. Trân châu.");
       return;

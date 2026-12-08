@@ -15,6 +15,10 @@ import {
   soldSourcesFor,
   unitInfo,
   checkSummaryLabel,
+  evalQtyExpr,
+  isQtyExpr,
+  parseQtyInput,
+  parseFactor,
 } from "../lib/goods-check";
 import type { HistoryOrder } from "../lib/reports";
 
@@ -132,6 +136,30 @@ describe("goods-check", () => {
     const r = evaluateGoodsCheck([{ productId: "40", productName: "Trân châu", outQty: 5, returnQty: 0 }], sold);
     expect(r.rows[0]).toMatchObject({ soldQty: 5, diff: 0 });
     expect(r.mismatchCount).toBe(0);
+  });
+
+  it("ô nhập có phép tính", () => {
+    expect(evalQtyExpr("2,5+1,2")).toBe(3.7);
+    expect(evalQtyExpr("3x0,5")).toBe(1.5);
+    expect(evalQtyExpr("3 × 2")).toBe(6);
+    expect(evalQtyExpr("10-2*3")).toBe(4);
+    expect(evalQtyExpr("(1+2):3")).toBe(1);
+    expect(evalQtyExpr("1.200+300")).toBe(1500);
+    expect(evalQtyExpr("1/3")).toBe(0.333);
+    expect(evalQtyExpr("-2+5")).toBe(3);
+    expect(evalQtyExpr("12")).toBe(12);
+    expect(evalQtyExpr("")).toBe(0);
+    expect(evalQtyExpr("2+")).toBeNull();
+    expect(evalQtyExpr("5/0")).toBeNull();
+    expect(evalQtyExpr("(1+2")).toBeNull();
+    expect(evalQtyExpr("2a")).toBeNull();
+    expect(evalQtyExpr("1 200 + 3")).toBe(1203); // dấu cách bị bỏ qua như khi nhập số
+    expect(isQtyExpr("2+1")).toBe(true);
+    expect(isQtyExpr("2,5")).toBe(false);
+    expect(parseQtyInput("1-3")).toBe(0);
+    expect(parseQtyInput("2+")).toBe(0);
+    expect(parseQtyInput("4x2,5")).toBe(10);
+    expect(parseFactor("35/2")).toBe(17.5);
   });
 
   it("tiện ích", () => {

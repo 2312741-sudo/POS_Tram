@@ -657,7 +657,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
           Row(
             children: [
               Expanded(
-                child: _QtyField(
+                child: GoodsQtyField(
                   key: ValueKey('out_${_linesGen}_${l.productId}_$i'),
                   label: r.unit.isEmpty ? 'Ra (đầu ca)' : 'Ra (${r.unit})',
                   initial: l.outQty,
@@ -669,7 +669,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _QtyField(
+                child: GoodsQtyField(
                   key: ValueKey('ret_${_linesGen}_${l.productId}_$i'),
                   label: r.unit.isEmpty ? 'Về (trả lại)' : 'Về (${r.unit})',
                   initial: l.returnQty,
@@ -762,37 +762,133 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
   }
 }
 
-class _QtyField extends StatefulWidget {
+/// Ô nhập số: được số lẻ (2,5) và phép tính (2,5+1,2 · 3x0,5 · 10-2 · 12:4). Đang gõ thì hiện hàng nút + − × ÷
+/// (bàn phím số trên điện thoại không có) và "= kết quả"; rời ô thì thay phép tính bằng số cuối.
+class GoodsQtyField extends StatefulWidget {
   final String label;
   final double initial;
   final ValueChanged<double> onChanged;
-  const _QtyField({super.key, required this.label, required this.initial, required this.onChanged});
+  @visibleForTesting
+  const GoodsQtyField({super.key, required this.label, required this.initial, required this.onChanged});
 
   @override
-  State<_QtyField> createState() => _QtyFieldState();
+  State<GoodsQtyField> createState() => _GoodsQtyFieldState();
 }
 
-class _QtyFieldState extends State<_QtyField> {
+class _GoodsQtyFieldState extends State<GoodsQtyField> {
   late final TextEditingController _c =
       TextEditingController(text: widget.initial > 0 ? fmtGoodsQty(widget.initial) : '');
+  final FocusNode _focus = FocusNode();
+
+  static const _ops = [('+', '+'), ('−', '-'), ('×', 'x'), ('÷', ':'), ('(', '('), (')', ')')];
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocus);
+  }
 
   @override
   void dispose() {
+    _focus.removeListener(_onFocus);
+    _focus.dispose();
     _c.dispose();
     super.dispose();
   }
 
+  void _onFocus() {
+    if (!_focus.hasFocus) _commit();
+    if (mounted) setState(() {});
+  }
+
+  /// Rời ô: phép tính đúng → thay bằng số cuối
+  void _commit() {
+    if (!isGoodsQtyExpr(_c.text)) return;
+    final v = evalGoodsQtyExpr(_c.text);
+    if (v == null) return;
+    final n = v < 0 ? 0.0 : v;
+    _c.text = n > 0 ? fmtGoodsQty(n) : '';
+    widget.onChanged(n);
+  }
+
+  void _changed(String v) {
+    setState(() {});
+    widget.onChanged(parseGoodsQtyInput(v));
+  }
+
+  void _insert(String op) {
+    final t = _c.text;
+    final sel = _c.selection;
+    final start = sel.isValid ? sel.start : t.length;
+    final end = sel.isValid ? sel.end : t.length;
+    final nt = t.replaceRange(start, end, op);
+    _c.value = TextEditingValue(text: nt, selection: TextSelection.collapsed(offset: start + op.length));
+    _changed(nt);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return TextField(
-      controller: _c,
-      // Được số lẻ (vd. 2,5 kg)
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')), LengthLimitingTextInputFormatter(10)],
-      textAlign: TextAlign.right,
-      decoration:
-          InputDecoration(labelText: widget.label, hintText: '0', border: const OutlineInputBorder(), isDense: true),
-      onChanged: (v) => widget.onChanged(parseGoodsQty(v)),
+    final isExpr = isGoodsQtyExpr(_c.text);
+    final res = isExpr ? evalGoodsQtyExpr(_c.text) : null;
+    final bad = isExpr && res == null;
+    return TextFieldTapRegion(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _c,
+            focusNode: _focus,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9.,+\-−*xX×·/:÷() ]')),
+              LengthLimitingTextInputFormatter(40),
+            ],
+            textAlign: TextAlign.right,
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              labelText: widget.label,
+              hintText: '0',
+              border: const OutlineInputBorder(),
+              isDense: true,
+              helperText: !isExpr || bad ? null : (res! < 0 ? '= ${fmtGoodsQty(res)} (âm → 0)' : '= ${fmtGoodsQty(res)}'),
+              errorText: bad ? 'Phép tính chưa đúng' : null,
+            ),
+            onChanged: _changed,
+            onSubmitted: (_) => _focus.unfocus(),
+          ),
+          if (_focus.hasFocus)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                children: [
+                  for (final o in _ops)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 1),
+                        child: Material(
+                          color: context.tc.background,
+                          borderRadius: BorderRadius.circular(6),
+                          child: InkWell(
+                            canRequestFocus: false,
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: () => _insert(o.$2),
+                            child: SizedBox(
+                              height: 30,
+                              child: Center(
+                                child: Text(o.$1,
+                                    style: TextStyle(fontWeight: FontWeight.w700, color: context.tc.primary)),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1364,7 +1460,7 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
       setState(() => _error = 'Đơn vị 1 phần ($_portionUnit) không đổi được sang $_unit.');
       return;
     }
-    final pq = parseGoodsQty(_portion.text);
+    final pq = parseGoodsQtyInput(_portion.text);
     setState(() {
       _busy = true;
       _error = null;
@@ -1458,7 +1554,7 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
                     child: TextField(
                       controller: _portion,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,+\-−*xX×·/:÷() ]'))],
                       textAlign: TextAlign.right,
                       decoration: const InputDecoration(
                           labelText: '1 phần =', hintText: '35', border: OutlineInputBorder(), isDense: true),

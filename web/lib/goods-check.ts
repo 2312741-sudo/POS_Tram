@@ -56,6 +56,91 @@ export function parseQty(input: unknown): number {
   return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) / 1000 : 0;
 }
 
+// ==================== Ô NHẬP CÓ PHÉP TÍNH ====================
+// Gõ "2,5+1,2", "3x0,5", "10-2*3", "(1+2):3" → ra số cuối. Số theo cách gõ của parseQty (2,5 = hai phẩy năm).
+// Phép: + − (- hoặc −), nhân (* x × ·), chia (/ : ÷), ngoặc ( ).
+const EXPR_OP_RE = /[+\-−*x×·/:÷()]/;
+
+/** Ô nhập có phép tính (không chỉ là 1 số) */
+export function isQtyExpr(input: unknown): boolean {
+  return EXPR_OP_RE.test(String(input ?? "").trim().toLowerCase());
+}
+
+/** Tính ô nhập: số hoặc phép tính → kết quả (làm tròn 3 số lẻ); rỗng = 0; sai / chia 0 = null */
+export function evalQtyExpr(input: unknown): number | null {
+  const src = String(input ?? "").replace(/\s/g, "").toLowerCase();
+  if (!src) return 0;
+  const toks: string[] = [];
+  for (let i = 0; i < src.length; ) {
+    const m = /^[0-9.,]+/.exec(src.slice(i));
+    if (m) {
+      toks.push(m[0]);
+      i += m[0].length;
+      continue;
+    }
+    const c = src[i];
+    if ("+-−".includes(c)) toks.push(c === "+" ? "+" : "-");
+    else if ("*x×·".includes(c)) toks.push("*");
+    else if ("/:÷".includes(c)) toks.push("/");
+    else if (c === "(" || c === ")") toks.push(c);
+    else return null;
+    i++;
+  }
+  let pos = 0;
+  const num = (t: string): number | null => {
+    if (!/[0-9]/.test(t)) return null;
+    return parseQty(t);
+  };
+  const factor = (): number | null => {
+    const t = toks[pos];
+    if (t === "-" || t === "+") {
+      pos++;
+      const v = factor();
+      return v == null ? null : t === "-" ? -v : v;
+    }
+    if (t === "(") {
+      pos++;
+      const v = expr();
+      if (v == null || toks[pos] !== ")") return null;
+      pos++;
+      return v;
+    }
+    if (t == null || "+-*/()".includes(t)) return null;
+    pos++;
+    return num(t);
+  };
+  const term = (): number | null => {
+    let v = factor();
+    while (v != null && (toks[pos] === "*" || toks[pos] === "/")) {
+      const op = toks[pos++];
+      const r = factor();
+      if (r == null) return null;
+      if (op === "/" && r === 0) return null;
+      v = op === "*" ? v * r : v / r;
+    }
+    return v;
+  };
+  const expr = (): number | null => {
+    let v = term();
+    while (v != null && (toks[pos] === "+" || toks[pos] === "-")) {
+      const op = toks[pos++];
+      const r = term();
+      if (r == null) return null;
+      v = op === "+" ? v + r : v - r;
+    }
+    return v;
+  };
+  const v = expr();
+  if (v == null || pos !== toks.length || !Number.isFinite(v)) return null;
+  return Math.round(v * 1000) / 1000;
+}
+
+/** Số từ ô nhập (được phép tính); sai hoặc âm = 0 */
+export function parseQtyInput(input: unknown): number {
+  const v = evalQtyExpr(input);
+  return v != null && v > 0 ? v : 0;
+}
+
 export function normalizeName(s: unknown): string {
   return String(s ?? "")
     .normalize("NFC")
@@ -222,9 +307,9 @@ export function conversionsFromRaw(raw: unknown): GoodsConversion[] {
   return out;
 }
 
-/** Số thập phân dương (vd. 0,5 / 35) — 0 nếu sai */
+/** Số thập phân dương (vd. 0,5 / 35, được phép tính) — 0 nếu sai */
 export function parseFactor(input: unknown): number {
-  return parseQty(input);
+  return parseQtyInput(input);
 }
 
 /** Hiển thị số lượng: số nguyên giữ nguyên, số lẻ tối đa 3 chữ số (dấu phẩy) */

@@ -206,6 +206,30 @@ void main() {
     expect([r.rows.single.soldQty, r.rows.single.diff, r.mismatchCount], [5, 0, 0]);
   });
 
+  test('ô nhập có phép tính (khớp web)', () {
+    expect(evalGoodsQtyExpr('2,5+1,2'), 3.7);
+    expect(evalGoodsQtyExpr('3x0,5'), 1.5);
+    expect(evalGoodsQtyExpr('3 × 2'), 6);
+    expect(evalGoodsQtyExpr('10-2*3'), 4);
+    expect(evalGoodsQtyExpr('(1+2):3'), 1);
+    expect(evalGoodsQtyExpr('1.200+300'), 1500);
+    expect(evalGoodsQtyExpr('1/3'), 0.333);
+    expect(evalGoodsQtyExpr('-2+5'), 3);
+    expect(evalGoodsQtyExpr('12'), 12);
+    expect(evalGoodsQtyExpr(''), 0);
+    expect(evalGoodsQtyExpr('2+'), isNull);
+    expect(evalGoodsQtyExpr('5/0'), isNull);
+    expect(evalGoodsQtyExpr('(1+2'), isNull);
+    expect(evalGoodsQtyExpr('2a'), isNull);
+    expect(evalGoodsQtyExpr('1 200 + 3'), 1203);
+    expect(isGoodsQtyExpr('2+1'), isTrue);
+    expect(isGoodsQtyExpr('2,5'), isFalse);
+    expect(parseGoodsQtyInput('1-3'), 0);
+    expect(parseGoodsQtyInput('2+'), 0);
+    expect(parseGoodsQtyInput('4x2,5'), 10);
+    expect(parseGoodsFactor('35/2'), 17.5);
+  });
+
   test('tiện ích', () {
     expect(goodsCheckId('2026-12-08', null), '2026-12-08_DAY');
     expect(goodsCheckId('2026-12-08', '-Oab.c'), '2026-12-08_-Oab_c');
