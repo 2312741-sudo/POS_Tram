@@ -12,6 +12,7 @@ import {
   goodsItemKey,
   goodsItemLabel,
   fmtQty,
+  soldQtyFor,
   soldSourcesFor,
   unitInfo,
   checkSummaryLabel,
@@ -137,6 +138,65 @@ describe("goods-check", () => {
       "4 Trà đặc biệt × 1 phần × 20 g",
       "4 phần topping × 35 g",
     ]);
+  });
+
+  it("topping có sẵn chọn theo món: gram riêng từng món, trống = mặc định; món đã có ở bộ quy đổi không tính trùng", () => {
+    const items = goodsItemsFromRaw({
+      a: {
+        name: "Thạch chanh",
+        unit: "g",
+        portionQty: 40,
+        portionUnit: "g",
+        inDrinkQty: 32,
+        inDrinkProducts: [
+          { productId: "50", name: "Trà chanh" },
+          { productId: "51", name: "Trà chanh dây", qty: 25 },
+          { productId: "52", name: "Trà tắc" },
+        ],
+      },
+    });
+    expect(goodsItemLabel(items[0])).toBe("1 phần = 40 g · có sẵn trong trà = 32 g · có sẵn trong 3 món · ra / về theo g");
+    const conversions = conversionsFromRaw([
+      { productId: "52", productName: "Trà tắc", components: [{ name: "Thạch chanh", qty: 10, unit: "g" }] },
+    ]);
+    const b = [
+      bill("d1", [
+        { productId: 50, name: "Trà chanh", quantity: 3 },
+        { productId: 51, name: "Trà chanh dây", quantity: 2, selectedToppings: ["Thạch chanh"] },
+        { productId: 52, name: "Trà tắc", quantity: 1 },
+      ]),
+    ];
+    const sold = soldQtyLookup(b, { conversions, items });
+    // 3 × 32 + 2 × 25 + 1 × 10 (bộ quy đổi) + 2 phần thêm × 40 = 236 g
+    const r = evaluateGoodsCheck([{ productId: "", productName: "Thạch chanh", outQty: 300, returnQty: 0 }], sold);
+    expect(r.rows[0].soldQty).toBe(236);
+    expect(soldSourcesFor({ productId: "", productName: "Thạch chanh" }, sold).map((x) => x.label)).toEqual([
+      "3 Trà chanh × 32 g có sẵn",
+      "2 Trà chanh dây × 25 g có sẵn",
+      "1 Trà tắc × 10 g",
+      "2 phần topping × 40 g",
+    ]);
+  });
+
+  it("bộ quy đổi ghi mã khóa thực đơn, hóa đơn ghi mã số: bán lẻ + quy đổi dồn về cùng món", () => {
+    const conversions = conversionsFromRaw([
+      {
+        productId: "-P3oRJ",
+        productName: "Trà olong - Chanh 1,3L",
+        components: [{ name: "Trà Olong - Chanh tươi", productId: "Trà Olong - Chanh tươi", qty: 2 }],
+      },
+    ]);
+    const b = [
+      bill("k1", [
+        { productId: 1, name: "Trà Olong - Chanh tươi", quantity: 7 },
+        { productId: 25, name: "Trà olong - Chanh 1,3L", quantity: 5 },
+      ]),
+    ];
+    const sold = soldQtyLookup(b, { conversions });
+    // Dòng phiếu trên web mang mã khóa thực đơn
+    expect(soldQtyFor({ productId: "Trà Olong - Chanh tươi", productName: "Trà Olong - Chanh tươi" }, sold)).toBe(17);
+    // Dòng phiếu trên app mang mã số
+    expect(soldQtyFor({ productId: "1", productName: "Trà Olong - Chanh tươi" }, sold)).toBe(17);
   });
 
   it("topping trùng món bán có mã: dòng có mã vẫn cộng phần topping", () => {

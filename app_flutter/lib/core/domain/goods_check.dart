@@ -115,8 +115,19 @@ class GoodsItem {
   final String portionUnit;
   /// Định lượng mặc định khi topping CÓ SẴN trong trà (cùng đơn vị phần). 0 → bằng 1 phần thêm.
   final double inDrinkQty;
-  const GoodsItem({required this.name, required this.unit, this.portionQty = 1, String? portionUnit, this.inDrinkQty = 0})
-      : portionUnit = portionUnit ?? unit;
+  /// Các món có sẵn topping này; [InDrinkProduct.qty] riêng từng món, 0 → [inDrinkQty]
+  final List<InDrinkProduct> inDrinkProducts;
+  const GoodsItem({
+    required this.name,
+    required this.unit,
+    this.portionQty = 1,
+    String? portionUnit,
+    this.inDrinkQty = 0,
+    this.inDrinkProducts = const [],
+  }) : portionUnit = portionUnit ?? unit;
+
+  /// Lượng có sẵn trong 1 ly của món [p] (đơn vị phần): riêng của món → mặc định có sẵn → 1 phần
+  double inDrinkQtyFor(InDrinkProduct p) => p.qty > 0 ? p.qty : inDrinkOrPortion;
 
   /// Lượng 1 phần có sẵn trong trà (chưa khai → bằng 1 phần thêm)
   double get inDrinkOrPortion => inDrinkQty > 0 ? inDrinkQty : portionQty;
@@ -127,7 +138,37 @@ class GoodsItem {
         'portionQty': _num(portionQty),
         'portionUnit': portionUnit.isEmpty ? unit : portionUnit,
         if (inDrinkQty > 0) 'inDrinkQty': _num(inDrinkQty),
+        if (inDrinkProducts.isNotEmpty) 'inDrinkProducts': [for (final p in inDrinkProducts) p.toMap()],
       };
+}
+
+/// Món có sẵn 1 topping (chọn ở định lượng): [qty] riêng (cùng đơn vị phần), 0 → mặc định của topping
+class InDrinkProduct {
+  final String productId;
+  final String name;
+  final double qty;
+  const InDrinkProduct({required this.productId, required this.name, this.qty = 0});
+
+  Map<String, dynamic> toMap() => {
+        'productId': productId,
+        'name': name,
+        if (qty > 0) 'qty': _num(qty),
+      };
+}
+
+List<InDrinkProduct> _inDrinkProductsFromRaw(Object? raw) {
+  final Iterable<Object?> list = raw is List ? raw : (raw is Map ? raw.values : const []);
+  final out = <InDrinkProduct>[];
+  for (final v in list) {
+    if (v is! Map) continue;
+    final name = (v['name'] ?? '').toString().trim();
+    final id = _cleanId(v['productId']);
+    if (name.isEmpty && id.isEmpty) continue;
+    final qRaw = v['qty'];
+    final q = qRaw is num ? qRaw.toDouble() : double.tryParse('${qRaw ?? ''}') ?? 0;
+    out.add(InDrinkProduct(productId: id, name: name, qty: q.isFinite && q > 0 ? q : 0));
+  }
+  return out;
 }
 
 const String kGoodsItemNode = 'goods_items';
@@ -153,6 +194,7 @@ List<GoodsItem> goodsItemsFromRaw(Object? raw) {
       portionQty: pq.isFinite && pq > 0 ? pq : 1,
       portionUnit: pu.isEmpty ? unit : pu,
       inDrinkQty: dq.isFinite && dq > 0 ? dq : 0,
+      inDrinkProducts: _inDrinkProductsFromRaw(v['inDrinkProducts']),
     ));
   }
   return out;
@@ -163,7 +205,8 @@ String goodsItemLabel(GoodsItem it) {
   final unit = it.unit.isEmpty ? 'phần' : it.unit;
   final pu = it.portionUnit.isEmpty ? unit : it.portionUnit;
   final inDrink = it.inDrinkQty > 0 ? ' · có sẵn trong trà = ${fmtGoodsQty(it.inDrinkQty)} $pu' : '';
-  return '1 phần = ${fmtGoodsQty(it.portionQty)} $pu$inDrink · ra / về theo $unit';
+  final prods = it.inDrinkProducts.isNotEmpty ? ' · có sẵn trong ${it.inDrinkProducts.length} món' : '';
+  return '1 phần = ${fmtGoodsQty(it.portionQty)} $pu$inDrink$prods · ra / về theo $unit';
 }
 
 // ==================== BỘ QUY ĐỔI ====================
@@ -443,7 +486,8 @@ SoldLookup soldQtyLookup(
   final out = SoldLookup({}, {}, {}, {}, itemMap);
   void add(String rawId, String name, GoodsAmount a, SoldSource src) {
     final nm = normalizeGoodsName(name);
-    final id = rawId.isNotEmpty ? rawId : (idByName[nm] ?? '');
+    // Ưu tiên mã món THEO HÓA ĐƠN (cùng tên): bộ quy đổi / thực đơn web có thể ghi mã khóa khác mã số trên hóa đơn
+    final id = idByName[nm] ?? rawId;
     if (id.isNotEmpty) {
       out.byId[id] = (out.byId[id] ?? const GoodsAmount()) + a;
       (out.sourcesById[id] ??= []).add(src);
@@ -471,6 +515,20 @@ SoldLookup soldQtyLookup(
         SoldSource('${fmtGoodsQty(r.qty)} ${r.name}$selfLabel', selfLabel.isEmpty));
     // Thành phần theo bộ quy đổi
     final conv = (r.id.isNotEmpty ? convById[r.id] : null) ?? convByName[normalizeGoodsName(r.name)];
+    // Topping có sẵn khai ở định lượng (chọn món). Món đã khai topping đó ở bộ quy đổi → theo bộ quy đổi (không tính trùng)
+    final inConv = {for (final c in conv?.components ?? const <GoodsConversionComponent>[]) normalizeGoodsName(c.name)};
+    for (final it in itemMap.values) {
+      final p = it.inDrinkProducts
+          .where((x) =>
+              (r.id.isNotEmpty && x.productId == r.id) ||
+              (x.name.isNotEmpty && normalizeGoodsName(x.name) == normalizeGoodsName(r.name)))
+          .firstOrNull;
+      if (p == null || inConv.contains(normalizeGoodsName(it.name))) continue;
+      final q = it.inDrinkQtyFor(p);
+      final pu = it.portionUnit.isEmpty ? it.unit : it.portionUnit;
+      add('', it.name, GoodsAmount.of(r.qty * q, pu),
+          SoldSource('${fmtGoodsQty(r.qty)} ${r.name} × ${fmtGoodsQty(q)} $pu có sẵn', false));
+    }
     if (conv == null) continue;
     for (final c in conv.components) {
       final measured = goodsUnitInfo(c.unit).cat != GoodsUnitCat.count;

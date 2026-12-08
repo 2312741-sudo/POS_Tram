@@ -9,7 +9,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'dart:convert';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/domain/business_day.dart';
 import '../../core/domain/goods_check.dart';
@@ -95,6 +97,61 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
   List<GoodsItem> _items = const [];
   int _loadSeq = 0;
 
+  // Lọc danh sách món
+  String _rowFilter = '';
+  String _catFilter = ''; // '' = tất cả, '__other' = ngoài thực đơn / topping
+  bool _onlyEntered = false;
+
+  // Bản nháp lưu tạm trên máy (thoát app / mất mạng không mất số đang gõ)
+  SharedPreferences? _prefs;
+  Timer? _draftTimer;
+  int _draftAt = 0; // >0: đang dùng bản nháp
+  String get _draftKey => 'goodsCheckDraft:${_auth.currentStoreCode}:$_checkId';
+
+  void _scheduleDraft() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 500), () {
+      final prefs = _prefs;
+      if (prefs == null || !_dirty) return;
+      final keep = _lines.where((l) => _entered(l) || !_isMenuLine(l));
+      prefs.setString(
+          _draftKey,
+          jsonEncode({
+            'at': DateTime.now().millisecondsSinceEpoch,
+            'note': _noteCtrl.text,
+            'lines': [for (final l in keep) l.toMap()],
+          }));
+    });
+  }
+
+  ({int at, String note, List<GoodsCheckLine> lines})? _readDraft() {
+    try {
+      final raw = _prefs?.getString(_draftKey);
+      if (raw == null) return null;
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      final lines = [
+        for (final v in (m['lines'] as List? ?? const []))
+          if (v is Map)
+            GoodsCheckLine(
+              productId: '${v['productId'] ?? ''}',
+              productName: '${v['productName'] ?? ''}',
+              unit: v['unit'] as String?,
+              outQty: (v['outQty'] as num?)?.toDouble() ?? 0,
+              returnQty: (v['returnQty'] as num?)?.toDouble() ?? 0,
+            ),
+      ];
+      return (at: (m['at'] as num?)?.toInt() ?? 0, note: '${m['note'] ?? ''}', lines: lines);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _clearDraft() {
+    _draftTimer?.cancel();
+    _prefs?.remove(_draftKey);
+    _draftAt = 0;
+  }
+
   String get _ymd => ReportDateUtils.formatYmd(_date);
   String get _checkId => goodsCheckId(_ymd, _shiftId.isEmpty ? null : _shiftId);
   DatabaseReference get _node => _fb.storeRef.child(kGoodsCheckNode);
@@ -106,6 +163,10 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     final n = BusinessDay.now();
     _date = DateTime(n.year, n.month, n.day);
     if (!_allowed) return;
+    SharedPreferences.getInstance().then((p) {
+      _prefs = p;
+      if (mounted && !_dirty) _applySaved(_saved);
+    }).catchError((_) {});
     _fb.getProductsMap().then((m) {
       if (mounted) {
         setState(() {
@@ -141,6 +202,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
     _docSub?.cancel();
     _recentSub?.cancel();
     _convSub?.cancel();
@@ -218,7 +280,19 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
   /// Nạp phiếu đã lưu vào màn nhập. Đang gõ dở (máy khác vừa lưu cùng phiếu) → giữ phần đang gõ.
   void _applySaved(_SavedCheck? s, {bool force = false}) {
     if (_dirty && !force) return;
+    final draft = force ? null : _readDraft();
+    if (draft != null && draft.at > (s?.updatedAt ?? 0)) {
+      setState(() {
+        _lines = _withMenu(draft.lines);
+        _noteCtrl.text = draft.note;
+        _dirty = true;
+        _draftAt = draft.at;
+        _linesGen++;
+      });
+      return;
+    }
     setState(() {
+      _draftAt = 0;
       _lines = _withMenu(s == null
           ? []
           : [
@@ -361,6 +435,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
       setState(() {
         _dirty = false;
         _saving = false;
+        _clearDraft();
       });
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã lưu phiếu ra / về hàng')));
     } catch (e) {
@@ -390,6 +465,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     final result = evaluateGoodsCheck(_lines, sold);
     // Chỉ món đã nhập Ra / Về mới lưu và tính lệch
     final entered = evaluateGoodsCheck(_lines.where(_entered).toList(), sold);
+    if (_dirty) _scheduleDraft();
 
     return PopScope(
       canPop: !_dirty,
@@ -459,6 +535,25 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                   label: const Text('Lấy danh sách món từ phiếu gần nhất'),
                 ),
               ],
+              if (_draftAt > 0) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('Đang dùng bản nháp lưu tạm trên máy lúc ${_hhmm(_draftAt)} (chưa lưu phiếu).',
+                          style: TextStyle(fontSize: 12, color: context.tc.warning)),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        _clearDraft();
+                        _dirty = false;
+                        _applySaved(_saved, force: true);
+                      },
+                      child: const Text('Bỏ nháp'),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               if (_loadError != null)
                 Padding(
@@ -474,7 +569,9 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                   ),
                 )
               else ...[
-                for (var i = 0; i < result.rows.length; i++) _buildLineCard(i, result.rows[i], sold),
+                _buildFilterBar(),
+                for (var i = 0; i < result.rows.length; i++)
+                  if (_rowVisible(_lines[i])) _buildLineCard(i, result.rows[i], sold),
                 _buildSummaryCard(entered),
               ],
               const SizedBox(height: 12),
@@ -520,6 +617,59 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  bool _rowVisible(GoodsCheckLine l) {
+    if (_onlyEntered && !_entered(l)) return false;
+    final p = _products.values.where((p) => _productKey(p) == l.productId).firstOrNull;
+    if (_catFilter == '__other' && p != null) return false;
+    if (_catFilter.isNotEmpty && _catFilter != '__other' && p?.category != _catFilter) return false;
+    final q = normalizeGoodsName(_rowFilter);
+    return q.isEmpty || normalizeGoodsName(l.productName).contains(q);
+  }
+
+  Widget _buildFilterBar() {
+    final cats = {for (final p in _products.values) if (p.category.isNotEmpty) p.category}.toList()..sort();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        children: [
+          TextField(
+            decoration: const InputDecoration(
+              prefixIcon: Icon(LucideIcons.listFilter, size: 18),
+              hintText: 'Lọc món trong phiếu…',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (v) => setState(() => _rowFilter = v),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _catFilter,
+                  isExpanded: true,
+                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('Tất cả danh mục')),
+                    for (final c in cats) DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis)),
+                    const DropdownMenuItem(value: '__other', child: Text('Ngoài thực đơn / topping')),
+                  ],
+                  onChanged: (v) => setState(() => _catFilter = v ?? ''),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilterChip(
+                label: const Text('Đã nhập'),
+                selected: _onlyEntered,
+                onSelected: (v) => setState(() => _onlyEntered = v),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1402,7 +1552,7 @@ class _GoodsItemsScreenState extends State<GoodsItemsScreen> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _GoodsItemEditor(initial: it, suggestions: suggestions, node: _node),
+      builder: (_) => _GoodsItemEditor(initial: it, suggestions: suggestions, node: _node, products: widget.products),
     );
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã lưu định lượng')));
@@ -1462,7 +1612,8 @@ class _GoodsItemEditor extends StatefulWidget {
   final GoodsItem? initial;
   final List<String> suggestions;
   final DatabaseReference node;
-  const _GoodsItemEditor({required this.initial, required this.suggestions, required this.node});
+  final List<ProductModel> products;
+  const _GoodsItemEditor({required this.initial, required this.suggestions, required this.node, this.products = const []});
 
   @override
   State<_GoodsItemEditor> createState() => _GoodsItemEditorState();
@@ -1477,6 +1628,80 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
   late String _portionUnit = widget.initial?.portionUnit.isNotEmpty == true ? widget.initial!.portionUnit : 'g';
   late final TextEditingController _inDrink = TextEditingController(
       text: (widget.initial?.inDrinkQty ?? 0) > 0 ? fmtGoodsQty(widget.initial!.inDrinkQty) : '');
+  // Món có sẵn topping này: (mã, tên, ô gram riêng)
+  late final List<({String id, String name, TextEditingController qty})> _prods = [
+    for (final p in widget.initial?.inDrinkProducts ?? const <InDrinkProduct>[])
+      (id: p.productId, name: p.name, qty: TextEditingController(text: p.qty > 0 ? fmtGoodsQty(p.qty) : '')),
+  ];
+
+  String _pid(ProductModel p) => '${p.id > 0 ? p.id : p.effectiveId}';
+
+  Future<void> _pickProducts() async {
+    final picked = {for (final p in _prods) p.id};
+    final all = [...widget.products]..sort((a, b) {
+        final c = a.category.compareTo(b.category);
+        return c != 0 ? c : a.name.compareTo(b.name);
+      });
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (ctx) {
+        final sel = {...picked};
+        var q = '';
+        return StatefulBuilder(
+          builder: (ctx, setD) {
+            final shown = all.where((p) => q.isEmpty || normalizeGoodsName(p.name).contains(q)).toList();
+            return AlertDialog(
+              title: const Text('Món có sẵn topping này'),
+              content: SizedBox(
+                width: double.maxFinite,
+                height: 420,
+                child: Column(
+                  children: [
+                    TextField(
+                      decoration: const InputDecoration(
+                          prefixIcon: Icon(LucideIcons.search, size: 18), hintText: 'Tìm món', isDense: true),
+                      onChanged: (v) => setD(() => q = normalizeGoodsName(v)),
+                    ),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          for (final p in shown)
+                            CheckboxListTile(
+                              dense: true,
+                              value: sel.contains(_pid(p)),
+                              title: Text(p.name),
+                              subtitle: Text(p.category, style: const TextStyle(fontSize: 11)),
+                              onChanged: (v) => setD(() => v == true ? sel.add(_pid(p)) : sel.remove(_pid(p))),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
+                FilledButton(onPressed: () => Navigator.pop(ctx, sel), child: Text('Chọn (${sel.length})')),
+              ],
+            );
+          },
+        );
+      },
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      for (final p in _prods.where((p) => !result.contains(p.id)).toList()) {
+        p.qty.dispose();
+        _prods.remove(p);
+      }
+      for (final p in all) {
+        final id = _pid(p);
+        if (result.contains(id) && !_prods.any((x) => x.id == id)) {
+          _prods.add((id: id, name: p.name, qty: TextEditingController()));
+        }
+      }
+    });
+  }
   bool _busy = false;
   String? _error;
 
@@ -1486,6 +1711,9 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
     _nameFocus.dispose();
     _portion.dispose();
     _inDrink.dispose();
+    for (final p in _prods) {
+      p.qty.dispose();
+    }
     super.dispose();
   }
 
@@ -1525,6 +1753,14 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
           portionQty: pq > 0 ? pq : 1,
           portionUnit: _portionUnit,
           inDrinkQty: parseGoodsQtyInput(_inDrink.text) > 0 ? parseGoodsQtyInput(_inDrink.text) : 0,
+          inDrinkProducts: [
+            for (final p in _prods)
+              InDrinkProduct(
+                productId: p.id,
+                name: p.name,
+                qty: parseGoodsQtyInput(p.qty.text) > 0 ? parseGoodsQtyInput(p.qty.text) : 0,
+              ),
+          ],
         ).toMap(),
         'updatedAt': DateTime.now().millisecondsSinceEpoch,
       }).timeout(const Duration(seconds: 15));
@@ -1627,11 +1863,59 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
                 decoration: InputDecoration(
                   labelText: 'Có sẵn trong trà = ($_portionUnit)',
                   hintText: 'để trống = bằng 1 phần',
-                  helperText: 'Lượng topping có sẵn trong 1 ly (khai món ở Bộ quy đổi), vd. 20',
+                  helperText: 'Lượng mặc định có sẵn trong 1 ly, vd. 20',
                   border: const OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Món có sẵn topping này (${_prods.length})',
+                        style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w600)),
+                  ),
+                  TextButton.icon(
+                    onPressed: _pickProducts,
+                    icon: const Icon(LucideIcons.listChecks, size: 16),
+                    label: const Text('Chọn món'),
+                  ),
+                ],
+              ),
+              for (final p in _prods)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(p.name)),
+                      SizedBox(
+                        width: 90,
+                        child: TextField(
+                          controller: p.qty,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          textAlign: TextAlign.right,
+                          decoration: InputDecoration(
+                            hintText: _inDrink.text.trim().isNotEmpty
+                                ? _inDrink.text.trim()
+                                : (_portion.text.trim().isNotEmpty ? _portion.text.trim() : 'mặc định'),
+                            suffixText: _portionUnit,
+                            isDense: true,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Bỏ món',
+                        icon: const Icon(LucideIcons.x, size: 16),
+                        onPressed: () => setState(() {
+                          p.qty.dispose();
+                          _prods.remove(p);
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
               const SizedBox(height: 8),
               if (_error != null)
                 Padding(

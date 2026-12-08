@@ -119,6 +119,80 @@ void main() {
     expect(soldSourcesFor(r.rows[1].line, sold), isEmpty);
   });
 
+  test('topping có sẵn chọn theo món: gram riêng, trống = mặc định, bộ quy đổi không tính trùng (khớp web)', () {
+    final items = goodsItemsFromRaw({
+      'a': {
+        'name': 'Thạch chanh',
+        'unit': 'g',
+        'portionQty': 40,
+        'portionUnit': 'g',
+        'inDrinkQty': 32,
+        'inDrinkProducts': [
+          {'productId': '50', 'name': 'Trà chanh'},
+          {'productId': '51', 'name': 'Trà chanh dây', 'qty': 25},
+          {'productId': '52', 'name': 'Trà tắc'},
+        ],
+      },
+    });
+    expect(goodsItemLabel(items.first), '1 phần = 40 g · có sẵn trong trà = 32 g · có sẵn trong 3 món · ra / về theo g');
+    expect((items.first.toMap()['inDrinkProducts'] as List).length, 3);
+    final conversions = conversionsFromRaw([
+      {
+        'productId': '52',
+        'productName': 'Trà tắc',
+        'components': [
+          {'name': 'Thạch chanh', 'qty': 10, 'unit': 'g'},
+        ],
+      },
+    ]);
+    final b = [
+      _bill('d1', [
+        {'productId': 50, 'name': 'Trà chanh', 'quantity': 3},
+        {
+          'productId': 51,
+          'name': 'Trà chanh dây',
+          'quantity': 2,
+          'selectedToppings': ['Thạch chanh'],
+        },
+        {'productId': 52, 'name': 'Trà tắc', 'quantity': 1},
+      ]),
+    ];
+    final sold = soldQtyLookup(b, conversions: conversions, items: items);
+    final r = evaluateGoodsCheck([GoodsCheckLine(productId: '', productName: 'Thạch chanh', outQty: 300)], sold);
+    expect(r.rows.first.soldQty, closeTo(236, 1e-9));
+    expect(soldSourcesFor(r.rows.first.line, sold).map((x) => x.label).toList(), [
+      '3 Trà chanh × 32 g có sẵn',
+      '2 Trà chanh dây × 25 g có sẵn',
+      '1 Trà tắc × 10 g',
+      '2 phần topping × 40 g',
+    ]);
+  });
+
+  test('bộ quy đổi ghi mã khóa, hóa đơn ghi mã số: bán lẻ + quy đổi dồn về cùng món (khớp web)', () {
+    final conversions = conversionsFromRaw([
+      {
+        'productId': '-P3oRJ',
+        'productName': 'Trà olong - Chanh 1,3L',
+        'components': [
+          {'name': 'Trà Olong - Chanh tươi', 'productId': 'Trà Olong - Chanh tươi', 'qty': 2},
+        ],
+      },
+    ]);
+    final b = [
+      _bill('k1', [
+        {'productId': 1, 'name': 'Trà Olong - Chanh tươi', 'quantity': 7},
+        {'productId': 25, 'name': 'Trà olong - Chanh 1,3L', 'quantity': 5},
+      ]),
+    ];
+    final sold = soldQtyLookup(b, conversions: conversions);
+    final r = evaluateGoodsCheck([
+      GoodsCheckLine(productId: '1', productName: 'Trà Olong - Chanh tươi'),
+      GoodsCheckLine(productId: 'Trà Olong - Chanh tươi', productName: 'Trà Olong - Chanh tươi'),
+    ], sold);
+    expect(r.rows[0].soldQty, 17);
+    expect(r.rows[1].soldQty, 17);
+  });
+
   test('định lượng mặc định topping có sẵn trong trà: 20 g thay vì 35 g (khớp web)', () {
     final items = goodsItemsFromRaw({
       'a': {'name': 'Trân châu', 'unit': 'kg', 'portionQty': 35, 'portionUnit': 'g', 'inDrinkQty': 20},

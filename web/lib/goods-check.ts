@@ -197,6 +197,34 @@ export interface GoodsItem {
   portionUnit: string;
   /** Định lượng mặc định khi topping CÓ SẴN trong trà (cùng đơn vị phần). Thiếu → bằng 1 phần thêm. */
   inDrinkQty?: number;
+  /** Các món có sẵn topping này; [qty] riêng từng món (cùng đơn vị phần), thiếu → [inDrinkQty] */
+  inDrinkProducts?: InDrinkProduct[];
+}
+export interface InDrinkProduct {
+  productId: string;
+  name: string;
+  qty?: number;
+}
+
+/** Lượng có sẵn trong 1 ly của món [p] (đơn vị phần): riêng của món → mặc định có sẵn → 1 phần */
+export function inDrinkQtyFor(it: GoodsItem, p: InDrinkProduct): number {
+  if (p.qty && p.qty > 0) return p.qty;
+  return it.inDrinkQty && it.inDrinkQty > 0 ? it.inDrinkQty : it.portionQty;
+}
+
+function inDrinkProductsFromRaw(raw: unknown): InDrinkProduct[] {
+  const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? Object.values(raw as Record<string, unknown>) : [];
+  const out: InDrinkProduct[] = [];
+  for (const v of list) {
+    if (!v || typeof v !== "object") continue;
+    const r = v as Record<string, unknown>;
+    const name = String(r.name ?? "").trim();
+    const productId = cleanId(r.productId);
+    if (!name && !productId) continue;
+    const q = Number(r.qty);
+    out.push({ productId, name, ...(Number.isFinite(q) && q > 0 ? { qty: q } : {}) });
+  }
+  return out;
 }
 export const GOODS_ITEM_NODE = "goods_items";
 
@@ -221,6 +249,7 @@ export function goodsItemsFromRaw(raw: unknown): GoodsItem[] {
       portionQty: Number.isFinite(pq) && pq > 0 ? pq : 1,
       portionUnit: String(r.portionUnit ?? "").trim() || unit,
       ...(Number.isFinite(dq) && dq > 0 ? { inDrinkQty: dq } : {}),
+      ...(r.inDrinkProducts ? { inDrinkProducts: inDrinkProductsFromRaw(r.inDrinkProducts) } : {}),
     });
   }
   return out;
@@ -231,7 +260,9 @@ export function goodsItemLabel(it: GoodsItem): string {
   const unit = it.unit || "phần";
   const pu = it.portionUnit || unit;
   const inDrink = it.inDrinkQty && it.inDrinkQty > 0 ? ` · có sẵn trong trà = ${fmtQty(it.inDrinkQty)} ${pu}` : "";
-  return `1 phần = ${fmtQty(it.portionQty)} ${pu}${inDrink} · ra / về theo ${unit}`;
+  const n = it.inDrinkProducts?.length ?? 0;
+  const prods = n > 0 ? ` · có sẵn trong ${n} món` : "";
+  return `1 phần = ${fmtQty(it.portionQty)} ${pu}${inDrink}${prods} · ra / về theo ${unit}`;
 }
 
 // ==================== QUY ĐỔI MÓN ====================
@@ -413,7 +444,9 @@ export function soldQtyLookup<S extends ShiftLike>(
     map.set(key, { mass: round3(cur.mass + a.mass), volume: round3(cur.volume + a.volume), count: round3(cur.count + a.count) });
   };
   const add = (rawId: string, name: string, a: Amount, src: SoldSource) => {
-    const id = rawId || idByName.get(normalizeName(name)) || "";
+    // Ưu tiên mã món THEO HÓA ĐƠN (cùng tên): bộ quy đổi / thực đơn web có thể ghi mã khóa khác mã số trên hóa đơn
+    // → bán lẻ + quy đổi của cùng món phải dồn về một chỗ
+    const id = idByName.get(normalizeName(name)) || rawId || "";
     if (id) {
       addTo(out.byId, id, a);
       out.sourcesById.set(id, [...(out.sourcesById.get(id) || []), src]);
@@ -442,6 +475,17 @@ export function soldQtyLookup<S extends ShiftLike>(
     add(r.id, r.name, self, { label: `${fmtQty(r.qty)} ${r.name}${selfLabel}`, plain: !selfLabel });
     // Thành phần theo bộ quy đổi
     const conv = (r.id && convById.get(r.id)) || convByName.get(normalizeName(r.name));
+    // Topping có sẵn khai ở định lượng (chọn món). Món đã khai topping đó ở bộ quy đổi → theo bộ quy đổi (không tính trùng)
+    const inConv = new Set((conv?.components ?? []).map((c) => normalizeName(c.name)));
+    for (const it of items.values()) {
+      const p = (it.inDrinkProducts ?? []).find(
+        (x) => (r.id && x.productId === r.id) || (!!x.name && normalizeName(x.name) === normalizeName(r.name)),
+      );
+      if (!p || inConv.has(normalizeName(it.name))) continue;
+      const q = inDrinkQtyFor(it, p);
+      const pu = it.portionUnit || it.unit;
+      add("", it.name, amountOf(r.qty * q, pu), { label: `${fmtQty(r.qty)} ${r.name} × ${fmtQty(q)} ${pu} có sẵn`, plain: false });
+    }
     if (!conv) continue;
     for (const c of conv.components) {
       const measured = unitInfo(c.unit).cat !== "count";

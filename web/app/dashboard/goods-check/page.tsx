@@ -57,6 +57,27 @@ const hhmm = (ms?: number) =>
     ? new Date(ms).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" })
     : "";
 
+/** Bản nháp phiếu lưu tạm trên máy (localStorage) — tải lại trang / đóng tab không mất số đang gõ */
+interface GoodsDraft {
+  at: number;
+  note: string;
+  lines: GoodsCheckLine[];
+}
+const draftKey = (storeCode: string, checkId: string) => `goodsCheckDraft:${storeCode}:${checkId}`;
+function readDraft(key: string): GoodsDraft | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) || "null");
+    return v && Array.isArray(v.lines) ? (v as GoodsDraft) : null;
+  } catch {
+    return null;
+  }
+}
+function clearDraft(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {}
+}
+
 const isEntered = (l: { outQty: number; returnQty: number }) => (Number(l.outQty) || 0) > 0 || (Number(l.returnQty) || 0) > 0;
 
 const diffColor = (d: number) => (Math.abs(d) < 0.0005 ? "var(--success)" : d > 0 ? "#C93B2B" : "#B7791F");
@@ -132,7 +153,12 @@ function GoodsCheckContent() {
   const [search, setSearch] = useState("");
   const [conversions, setConversions] = useState<GoodsConversion[]>([]);
   const [goodsItems, setGoodsItems] = useState<GoodsItem[]>([]);
-  const [linesGen, setLinesGen] = useState(0); // đổi khi nạp lại phiếu → ô nhập số dựng lại
+  const [linesGen, setLinesGen] = useState(0);
+  const [draftAt, setDraftAt] = useState(0); // >0: đang dùng bản nháp lưu tạm trên máy
+  // Lọc danh sách món
+  const [rowFilter, setRowFilter] = useState("");
+  const [catFilter, setCatFilter] = useState("");
+  const [onlyEntered, setOnlyEntered] = useState(false); // đổi khi nạp lại phiếu → ô nhập số dựng lại
 
   const checkId = goodsCheckId(date, shiftId || null);
 
@@ -207,9 +233,21 @@ function GoodsCheckContent() {
   useEffect(() => {
     if (loadedIdRef.current === checkId && dirty) return;
     loadedIdRef.current = checkId;
-    setLines(savedDoc ? savedDoc.lines.map((l) => ({ ...l })) : []);
-    setNote(savedDoc?.note || "");
-    setDirty(false);
+    // Có bản nháp mới hơn phiếu đã lưu → khôi phục
+    const draft = storeCode ? readDraft(draftKey(storeCode, checkId)) : null;
+    if (draft && draft.at > (savedDoc?.updatedAt || 0)) {
+      // Nạp phiếu khi đổi ngày / ca (cùng kiểu nạp phiếu đã lưu bên dưới)
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLines(draft.lines.map((l) => ({ ...l })));
+      setNote(draft.note || "");
+      setDirty(true);
+      setDraftAt(draft.at);
+    } else {
+      setLines(savedDoc ? savedDoc.lines.map((l) => ({ ...l })) : []);
+      setNote(savedDoc?.note || "");
+      setDirty(false);
+      setDraftAt(0);
+    }
     setLinesGen((g) => g + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkId, savedDoc?.updatedAt]);
@@ -276,6 +314,30 @@ function GoodsCheckContent() {
   // Dòng hiển thị = dòng đã có (phiếu đã lưu / đã gõ / hàng ngoài thực đơn) + các món còn lại của thực đơn
   const viewLines = useMemo(() => withMenu(lines), [withMenu, lines]);
   const menuIds = useMemo(() => new Set(storeProducts.map((p) => String(p.id))), [storeProducts]);
+  const categoryById = useMemo(() => new Map(storeProducts.map((p) => [String(p.id), String(p.category || "")])), [storeProducts]);
+  const categories = useMemo(
+    () => Array.from(new Set(storeProducts.map((p) => String(p.category || "")).filter(Boolean))).sort((a, b) => a.localeCompare(b, "vi")),
+    [storeProducts],
+  );
+  const rowVisible = (l: GoodsCheckLine) => {
+    if (onlyEntered && !isEntered(l)) return false;
+    const cat = categoryById.get(String(l.productId)) ?? "";
+    if (catFilter === "__other" ? menuIds.has(String(l.productId)) : catFilter && cat !== catFilter) return false;
+    const q = normalizeName(rowFilter);
+    return !q || normalizeName(l.productName).includes(q);
+  };
+
+  // Lưu tạm trên máy mỗi khi đang gõ dở (chỉ dòng đã nhập + hàng ngoài thực đơn)
+  useEffect(() => {
+    if (!dirty || !storeCode) return;
+    const t = setTimeout(() => {
+      try {
+        const keepLines = lines.filter((l) => isEntered(l) || !menuIds.has(String(l.productId)));
+        localStorage.setItem(draftKey(storeCode, checkId), JSON.stringify({ at: Date.now(), note, lines: keepLines }));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(t);
+  }, [dirty, lines, note, storeCode, checkId, menuIds]);
   const result = useMemo(() => evaluateGoodsCheck(viewLines, sold), [viewLines, sold]);
   const enteredCount = useMemo(() => viewLines.filter(isEntered).length, [viewLines]);
   const enteredMismatch = useMemo(() => result.rows.filter((r) => isEntered(r) && Math.abs(r.diff) >= 0.0005).length, [result]);
@@ -365,6 +427,8 @@ function GoodsCheckContent() {
         createdAt: savedDoc?.createdAt || now,
       });
       setDirty(false);
+      clearDraft(draftKey(storeCode, checkId));
+      setDraftAt(0);
       setMessage("Đã lưu phiếu.");
     } catch (e) {
       setMessage(`Không lưu được: ${(e as Error).message || e}`);
@@ -478,6 +542,49 @@ function GoodsCheckContent() {
           )}
         </div>
 
+        {viewLines.length > 0 && (
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              className="input-field"
+              style={{ flex: 1, minWidth: "180px" }}
+              placeholder="Lọc món trong phiếu…"
+              value={rowFilter}
+              onChange={(e) => setRowFilter(e.target.value)}
+            />
+            <select className="input-field" style={{ width: "auto" }} value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+              <option value="">Tất cả danh mục</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+              <option value="__other">Ngoài thực đơn / topping</option>
+            </select>
+            <label style={{ display: "flex", gap: "6px", alignItems: "center", fontSize: "13px", whiteSpace: "nowrap" }}>
+              <input type="checkbox" checked={onlyEntered} onChange={(e) => setOnlyEntered(e.target.checked)} />
+              Chỉ món đã nhập
+            </label>
+          </div>
+        )}
+        {draftAt > 0 && (
+          <div style={{ fontSize: "13px", color: "#B7791F", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            Đang dùng bản nháp lưu tạm trên máy lúc {hhmm(draftAt)} (chưa lưu phiếu).
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => {
+                clearDraft(draftKey(storeCode, checkId));
+                setDraftAt(0);
+                setLines(savedDoc ? savedDoc.lines.map((l) => ({ ...l })) : []);
+                setNote(savedDoc?.note || "");
+                setDirty(false);
+                setLinesGen((g) => g + 1);
+              }}
+            >
+              Bỏ nháp
+            </button>
+          </div>
+        )}
         {viewLines.length === 0 ? (
           <div className="empty-state" style={{ padding: "24px" }}>
             Thực đơn chi nhánh chưa có món. Gõ tên hàng ở ô trên để thêm.
@@ -497,7 +604,7 @@ function GoodsCheckContent() {
                 </tr>
               </thead>
               <tbody>
-                {result.rows.map((r, i) => (
+                {result.rows.map((r, i) => !rowVisible(viewLines[i]) ? null : (
                   <tr key={`${r.productId}_${r.productName}_${i}`}>
                     <td style={cell}>
                       <div style={{ fontWeight: 600 }}>{r.productName}</div>
@@ -582,7 +689,7 @@ function GoodsCheckContent() {
           <button type="button" className="btn-primary" disabled={saving || enteredCount === 0} onClick={save}>
             <Save size={16} /> {saving ? "Đang lưu…" : "Lưu phiếu"}
           </button>
-          {dirty && <span style={{ fontSize: "13px", color: "#B7791F" }}>Có thay đổi chưa lưu</span>}
+          {dirty && <span style={{ fontSize: "13px", color: "#B7791F" }}>Có thay đổi chưa lưu (đã lưu tạm trên máy)</span>}
           {!dirty && savedDoc?.updatedAt ? (
             <span style={{ fontSize: "13px", color: "var(--subtext)" }}>
               Đã lưu lúc {hhmm(savedDoc.updatedAt)} bởi {savedDoc.updatedByName || "—"}
@@ -680,6 +787,9 @@ function GoodsItemsCard({
   const [portionQty, setPortionQty] = useState("");
   const [portionUnit, setPortionUnit] = useState("g");
   const [inDrinkQty, setInDrinkQty] = useState("");
+  // Món có sẵn topping này (gram riêng từng món, trống = mặc định)
+  const [inDrinkProds, setInDrinkProds] = useState<Array<{ productId: string; name: string; qty: string }>>([]);
+  const [prodPick, setProdPick] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
@@ -697,6 +807,22 @@ function GoodsItemsCard({
     setPortionQty("");
     setPortionUnit("g");
     setInDrinkQty("");
+    setInDrinkProds([]);
+    setProdPick("");
+    setMsg("");
+  };
+  const addInDrinkProd = () => {
+    const q = normalizeName(prodPick);
+    if (!q) return;
+    const p = products.find((x) => normalizeName(x.name) === q);
+    if (!p) {
+      setMsg(`Không có món "${prodPick.trim()}" trong thực đơn.`);
+      return;
+    }
+    if (!inDrinkProds.some((x) => x.productId === String(p.id))) {
+      setInDrinkProds((prev) => [...prev, { productId: String(p.id), name: p.name, qty: "" }]);
+    }
+    setProdPick("");
     setMsg("");
   };
   const startEdit = (it: GoodsItem) => {
@@ -707,6 +833,8 @@ function GoodsItemsCard({
     setPortionQty(fmtQty(it.portionQty));
     setPortionUnit(it.portionUnit || it.unit);
     setInDrinkQty(it.inDrinkQty ? fmtQty(it.inDrinkQty) : "");
+    setInDrinkProds((it.inDrinkProducts ?? []).map((p) => ({ productId: p.productId, name: p.name, qty: p.qty ? fmtQty(p.qty) : "" })));
+    setProdPick("");
     setMsg("");
   };
 
@@ -741,6 +869,9 @@ function GoodsItemsCard({
         portionQty: pq,
         portionUnit: pu,
         inDrinkQty: parseQtyInput(inDrinkQty) > 0 ? parseQtyInput(inDrinkQty) : null,
+        inDrinkProducts: inDrinkProds.length
+          ? inDrinkProds.map((p) => ({ productId: p.productId, name: p.name, ...(parseQtyInput(p.qty) > 0 ? { qty: parseQtyInput(p.qty) } : {}) }))
+          : null,
         updatedAt: Date.now(),
       });
       reset();
@@ -833,6 +964,60 @@ function GoodsItemsCard({
             <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={save}>
               <Save size={14} /> {busy ? "Đang lưu…" : editKey ? "Lưu thay đổi" : "Lưu định lượng"}
             </button>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <span className="field-label">
+              Món có sẵn topping này ({inDrinkProds.length}) — gram riêng từng món, để trống = {inDrinkQty.trim() || portionQty.trim() || "1 phần"}{" "}
+              {portionUnit.trim()}
+            </span>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <input
+                className="input-field"
+                style={{ flex: 1, minWidth: "200px" }}
+                list="goods-item-products"
+                placeholder="Chọn món, vd. Trà chanh"
+                value={prodPick}
+                onChange={(e) => setProdPick(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addInDrinkProd();
+                  }
+                }}
+              />
+              <button type="button" className="btn-secondary btn-sm" onClick={addInDrinkProd} disabled={!prodPick.trim()}>
+                <Plus size={14} /> Thêm món
+              </button>
+            </div>
+            <datalist id="goods-item-products">
+              {products
+                .filter((p) => !inDrinkProds.some((x) => x.productId === String(p.id)))
+                .map((p) => (
+                  <option key={String(p.id)} value={p.name} />
+                ))}
+            </datalist>
+            {inDrinkProds.map((p, i) => (
+              <div key={`${p.productId}_${p.name}`} style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <span style={{ flex: 1, fontSize: "14px" }}>{p.name}</span>
+                <input
+                  className="input-field"
+                  style={{ width: "90px", textAlign: "right" }}
+                  inputMode="decimal"
+                  placeholder={inDrinkQty.trim() || portionQty.trim() || "mặc định"}
+                  value={p.qty}
+                  onChange={(e) => setInDrinkProds((prev) => prev.map((x, idx) => (idx === i ? { ...x, qty: e.target.value } : x)))}
+                />
+                <span style={{ fontSize: "13px", color: "var(--muted)", width: "24px" }}>{portionUnit.trim()}</span>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  aria-label={`Bỏ ${p.name}`}
+                  onClick={() => setInDrinkProds((prev) => prev.filter((_, idx) => idx !== i))}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
           </div>
         </div>
       )}
