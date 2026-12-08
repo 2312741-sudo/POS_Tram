@@ -107,7 +107,12 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     _date = DateTime(n.year, n.month, n.day);
     if (!_allowed) return;
     _fb.getProductsMap().then((m) {
-      if (mounted) setState(() => _products = m);
+      if (mounted) {
+        setState(() {
+          _products = m;
+          _lines = _withMenu(_lines);
+        });
+      }
     }).catchError((_) {});
     _convSub = _fb.storeRef.child(kGoodsConversionNode).onValue.listen((ev) {
       if (mounted) setState(() => _conversions = conversionsFromRaw(ev.snapshot.value));
@@ -187,11 +192,34 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     }, onError: (_) {});
   }
 
+  String _productKey(ProductModel p) => '${p.id > 0 ? p.id : p.effectiveId}';
+
+  /// Phiếu luôn liệt kê TOÀN BỘ món trong thực đơn (theo danh mục): chỉ cần nhập Ra / Về; món không nhập thì không lưu.
+  List<GoodsCheckLine> _withMenu(List<GoodsCheckLine> base) {
+    final ids = base.map((l) => l.productId).where((x) => x.isNotEmpty).toSet();
+    final names = base.map((l) => normalizeGoodsName(l.productName)).toSet();
+    final extra = _products.values
+        .where((p) => !ids.contains(_productKey(p)) && !names.contains(normalizeGoodsName(p.name)))
+        .toList()
+      ..sort((a, b) {
+        final c = a.category.compareTo(b.category);
+        return c != 0 ? c : a.name.compareTo(b.name);
+      });
+    return [
+      ...base,
+      for (final p in extra) GoodsCheckLine(productId: _productKey(p), productName: p.name, unit: p.unit),
+    ];
+  }
+
+  bool _isMenuLine(GoodsCheckLine l) => _products.values.any((p) => _productKey(p) == l.productId);
+
+  static bool _entered(GoodsCheckLine l) => l.outQty > 0 || l.returnQty > 0;
+
   /// Nạp phiếu đã lưu vào màn nhập. Đang gõ dở (máy khác vừa lưu cùng phiếu) → giữ phần đang gõ.
   void _applySaved(_SavedCheck? s, {bool force = false}) {
     if (_dirty && !force) return;
     setState(() {
-      _lines = s == null
+      _lines = _withMenu(s == null
           ? []
           : [
               for (final l in s.lines)
@@ -202,7 +230,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                   outQty: l.outQty,
                   returnQty: l.returnQty,
                 ),
-            ];
+            ]);
       _noteCtrl.text = s?.note ?? '';
       _dirty = false;
       _linesGen++;
@@ -294,16 +322,21 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
     final src = _recent.where((r) => r.id != _checkId && r.lines.isNotEmpty).firstOrNull;
     if (src == null) return;
     setState(() {
-      _lines = [
+      _lines = _withMenu([
         for (final l in src.lines) GoodsCheckLine(productId: l.productId, productName: l.productName, unit: l.unit),
-      ];
+      ]);
       _dirty = true;
       _linesGen++;
     });
   }
 
   Future<void> _save(GoodsCheckResult result) async {
-    if (_lines.isEmpty) return;
+    if (result.rows.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nhập số Ra / Về cho ít nhất 1 món trước khi lưu.')),
+      );
+      return;
+    }
     final user = _auth.currentUser;
     setState(() => _saving = true);
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -355,6 +388,8 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
             conversions: _conversions, items: _items)
         : soldQtyLookup(_bills, shiftId: _shiftId, shifts: _dayShifts, conversions: _conversions, items: _items);
     final result = evaluateGoodsCheck(_lines, sold);
+    // Chỉ món đã nhập Ra / Về mới lưu và tính lệch
+    final entered = evaluateGoodsCheck(_lines.where(_entered).toList(), sold);
 
     return PopScope(
       canPop: !_dirty,
@@ -434,13 +469,13 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 24),
                   child: Center(
-                    child: Text('Chưa có món nào. Gõ tên món ở ô trên để thêm.',
+                    child: Text('Thực đơn chi nhánh chưa có món. Gõ tên hàng ở ô trên để thêm.',
                         style: TextStyle(color: context.tc.textSecondary)),
                   ),
                 )
               else ...[
                 for (var i = 0; i < result.rows.length; i++) _buildLineCard(i, result.rows[i], sold),
-                _buildSummaryCard(result),
+                _buildSummaryCard(entered),
               ],
               const SizedBox(height: 12),
               TextField(
@@ -450,7 +485,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Đã dùng = Ra − Về. Chênh lệch = Đã dùng − Bán trên POS: Thiếu là ra nhiều hơn số bán (mất, hỏng, bán không '
+                'Món không nhập Ra / Về thì bỏ qua (không lưu, không tính lệch). Đã dùng = Ra − Về. Chênh lệch = Đã dùng − Bán trên POS: Thiếu là ra nhiều hơn số bán (mất, hỏng, bán không '
                 'bấm bill); Dư là bán nhiều hơn số đã ra.',
                 style: TextStyle(fontSize: 11, color: context.tc.textSecondary),
               ),
@@ -475,7 +510,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                   ),
                 ),
                 FilledButton.icon(
-                  onPressed: _saving || _lines.isEmpty ? null : () => _save(result),
+                  onPressed: _saving || entered.rows.isEmpty ? null : () => _save(entered),
                   icon: _saving
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(LucideIcons.save, size: 18),
@@ -609,7 +644,7 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
         focusNode: focus,
         decoration: const InputDecoration(
           prefixIcon: Icon(LucideIcons.search, size: 18),
-          hintText: 'Thêm món: gõ tên (vd. trà chanh, trân châu)',
+          hintText: 'Thêm hàng ngoài thực đơn / topping: gõ tên (vd. trân châu)',
           border: OutlineInputBorder(),
           isDense: true,
         ),
@@ -639,14 +674,23 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
                   style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700, fontSize: 15),
                 ),
               ),
-              Text(goodsDiffLabel(r.diff, r.unit),
-                  style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w800, color: _diffColor(r.diff))),
+              if (_entered(l))
+                Text(goodsDiffLabel(r.diff, r.unit),
+                    style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w800, color: _diffColor(r.diff)))
+              else
+                Text('—', style: TextStyle(color: context.tc.textSecondary)),
               IconButton(
                 visualDensity: VisualDensity.compact,
-                tooltip: 'Bỏ món',
+                tooltip: _isMenuLine(l) ? 'Xóa số đã nhập' : 'Bỏ món',
                 icon: Icon(LucideIcons.trash2, size: 18, color: context.tc.textSecondary),
                 onPressed: () => setState(() {
-                  _lines = [..._lines]..removeAt(i);
+                  // Món thực đơn: chỉ xóa số; hàng ngoài thực đơn: bỏ dòng
+                  if (_isMenuLine(l)) {
+                    l.outQty = 0;
+                    l.returnQty = 0;
+                  } else {
+                    _lines = [..._lines]..removeAt(i);
+                  }
                   _dirty = true;
                   _linesGen++;
                 }),
@@ -686,7 +730,8 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
             children: [
               _metric('Đã dùng', fmtGoodsQty(r.usedQty)),
               _metric('Bán trên POS', fmtGoodsQty(r.soldQty)),
-              _metric('Chênh lệch', goodsDiffLabel(r.diff, r.unit), color: _diffColor(r.diff)),
+              _metric('Chênh lệch', _entered(l) ? goodsDiffLabel(r.diff, r.unit) : '—',
+                  color: _entered(l) ? _diffColor(r.diff) : null),
             ],
           ),
           if (sources.isNotEmpty)
@@ -717,9 +762,9 @@ class _GoodsCheckScreenState extends State<GoodsCheckScreen> {
   Widget _buildSummaryCard(GoodsCheckResult r) => _card(
         child: Row(
           children: [
-            _metric('Số món', '${r.rows.length}'),
-            _metric('Kết quả', goodsCheckSummaryLabel(r.mismatchCount),
-                color: r.mismatchCount == 0 ? context.tc.success : context.tc.danger),
+            _metric('Món đã nhập', '${r.rows.length}'),
+            _metric('Kết quả', r.rows.isEmpty ? '—' : goodsCheckSummaryLabel(r.mismatchCount),
+                color: r.rows.isEmpty ? null : (r.mismatchCount == 0 ? context.tc.success : context.tc.danger)),
           ],
         ),
       );
@@ -1430,6 +1475,8 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
       TextEditingController(text: widget.initial == null ? '' : fmtGoodsQty(widget.initial!.portionQty));
   late String _unit = widget.initial?.unit.isNotEmpty == true ? widget.initial!.unit : 'kg';
   late String _portionUnit = widget.initial?.portionUnit.isNotEmpty == true ? widget.initial!.portionUnit : 'g';
+  late final TextEditingController _inDrink = TextEditingController(
+      text: (widget.initial?.inDrinkQty ?? 0) > 0 ? fmtGoodsQty(widget.initial!.inDrinkQty) : '');
   bool _busy = false;
   String? _error;
 
@@ -1438,6 +1485,7 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
     _name.dispose();
     _nameFocus.dispose();
     _portion.dispose();
+    _inDrink.dispose();
     super.dispose();
   }
 
@@ -1471,7 +1519,13 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
       final old = widget.initial == null ? null : goodsItemKey(widget.initial!.name);
       if (old != null && old != key) await widget.node.child(old).remove().timeout(const Duration(seconds: 15));
       await widget.node.child(key).set({
-        ...GoodsItem(name: name, unit: _unit, portionQty: pq > 0 ? pq : 1, portionUnit: _portionUnit).toMap(),
+        ...GoodsItem(
+          name: name,
+          unit: _unit,
+          portionQty: pq > 0 ? pq : 1,
+          portionUnit: _portionUnit,
+          inDrinkQty: parseGoodsQtyInput(_inDrink.text) > 0 ? parseGoodsQtyInput(_inDrink.text) : 0,
+        ).toMap(),
         'updatedAt': DateTime.now().millisecondsSinceEpoch,
       }).timeout(const Duration(seconds: 15));
       nav.pop(true);
@@ -1563,6 +1617,20 @@ class _GoodsItemEditorState extends State<_GoodsItemEditor> {
                   const SizedBox(width: 10),
                   Expanded(child: _unitDropdown('Đơn vị phần', _portionUnit, (v) => setState(() => _portionUnit = v))),
                 ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _inDrink,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,+\-−*xX×·/:÷() ]'))],
+                textAlign: TextAlign.right,
+                decoration: InputDecoration(
+                  labelText: 'Có sẵn trong trà = ($_portionUnit)',
+                  hintText: 'để trống = bằng 1 phần',
+                  helperText: 'Lượng topping có sẵn trong 1 ly (khai món ở Bộ quy đổi), vd. 20',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
               ),
               const SizedBox(height: 8),
               if (_error != null)

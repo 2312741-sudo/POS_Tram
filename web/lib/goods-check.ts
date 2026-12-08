@@ -195,6 +195,8 @@ export interface GoodsItem {
   unit: string;
   portionQty: number;
   portionUnit: string;
+  /** Định lượng mặc định khi topping CÓ SẴN trong trà (cùng đơn vị phần). Thiếu → bằng 1 phần thêm. */
+  inDrinkQty?: number;
 }
 export const GOODS_ITEM_NODE = "goods_items";
 
@@ -212,11 +214,13 @@ export function goodsItemsFromRaw(raw: unknown): GoodsItem[] {
     if (!name) continue;
     const unit = String(r.unit ?? "").trim();
     const pq = Number(r.portionQty);
+    const dq = Number(r.inDrinkQty);
     out.push({
       name,
       unit,
       portionQty: Number.isFinite(pq) && pq > 0 ? pq : 1,
       portionUnit: String(r.portionUnit ?? "").trim() || unit,
+      ...(Number.isFinite(dq) && dq > 0 ? { inDrinkQty: dq } : {}),
     });
   }
   return out;
@@ -225,7 +229,9 @@ export function goodsItemsFromRaw(raw: unknown): GoodsItem[] {
 /** Mô tả định lượng: "1 phần = 35 g · ra / về theo kg" */
 export function goodsItemLabel(it: GoodsItem): string {
   const unit = it.unit || "phần";
-  return `1 phần = ${fmtQty(it.portionQty)} ${it.portionUnit || unit} · ra / về theo ${unit}`;
+  const pu = it.portionUnit || unit;
+  const inDrink = it.inDrinkQty && it.inDrinkQty > 0 ? ` · có sẵn trong trà = ${fmtQty(it.inDrinkQty)} ${pu}` : "";
+  return `1 phần = ${fmtQty(it.portionQty)} ${pu}${inDrink} · ra / về theo ${unit}`;
 }
 
 // ==================== QUY ĐỔI MÓN ====================
@@ -325,6 +331,13 @@ function portionAmount(items: Map<string, GoodsItem>, name: string, portions: nu
   return amountOf(portions * it.portionQty, it.portionUnit || it.unit);
 }
 
+/** Lượng dùng cho [portions] phần topping CÓ SẴN trong món (bộ quy đổi): theo định lượng "có sẵn trong trà" nếu đã khai */
+function inDrinkAmount(items: Map<string, GoodsItem>, name: string, portions: number): Amount {
+  const it = items.get(normalizeName(name));
+  if (!it) return amountOf(portions, "");
+  return amountOf(portions * (it.inDrinkQty && it.inDrinkQty > 0 ? it.inDrinkQty : it.portionQty), it.portionUnit || it.unit);
+}
+
 /** Tên topping khách chọn trong dòng món (mỗi lần xuất hiện = 1 phần / 1 món) */
 function toppingNames(it: Record<string, unknown>): string[] {
   const raw = it.selectedToppings ?? it.toppings;
@@ -415,6 +428,12 @@ export function soldQtyLookup<S extends ShiftLike>(
     const it = items.get(normalizeName(name));
     return it ? ` × ${fmtQty(it.portionQty)} ${it.portionUnit || it.unit}` : "";
   };
+  const inDrinkLabel = (name: string) => {
+    const it = items.get(normalizeName(name));
+    if (!it) return "";
+    const q = it.inDrinkQty && it.inDrinkQty > 0 ? it.inDrinkQty : it.portionQty;
+    return ` × ${fmtQty(q)} ${it.portionUnit || it.unit}`;
+  };
 
   for (const r of raw.values()) {
     // Chính món bán
@@ -426,10 +445,10 @@ export function soldQtyLookup<S extends ShiftLike>(
     if (!conv) continue;
     for (const c of conv.components) {
       const measured = unitInfo(c.unit).cat !== "count";
-      const a = measured ? amountOf(r.qty * c.qty, c.unit) : portionAmount(items, c.name, r.qty * c.qty);
+      const a = measured ? amountOf(r.qty * c.qty, c.unit) : inDrinkAmount(items, c.name, r.qty * c.qty);
       const label = measured
         ? `${fmtQty(r.qty)} ${r.name} × ${fmtQty(c.qty)} ${c.unit}`
-        : `${fmtQty(r.qty)} ${r.name} × ${fmtQty(c.qty)} phần${portionLabel(c.name)}`;
+        : `${fmtQty(r.qty)} ${r.name} × ${fmtQty(c.qty)} phần${inDrinkLabel(c.name)}`;
       add(c.productId || "", c.name, a, { label, plain: false });
     }
   }

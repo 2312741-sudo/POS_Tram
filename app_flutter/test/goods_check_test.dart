@@ -119,6 +119,38 @@ void main() {
     expect(soldSourcesFor(r.rows[1].line, sold), isEmpty);
   });
 
+  test('định lượng mặc định topping có sẵn trong trà: 20 g thay vì 35 g (khớp web)', () {
+    final items = goodsItemsFromRaw({
+      'a': {'name': 'Trân châu', 'unit': 'kg', 'portionQty': 35, 'portionUnit': 'g', 'inDrinkQty': 20},
+    });
+    expect(goodsItemLabel(items.first), '1 phần = 35 g · có sẵn trong trà = 20 g · ra / về theo kg');
+    expect(items.first.toMap()['inDrinkQty'], 20);
+    final conversions = conversionsFromRaw([
+      {
+        'productId': '31',
+        'productName': 'Trà đặc biệt',
+        'components': [
+          {'name': 'Trân châu', 'qty': 1},
+        ],
+      },
+    ]);
+    final b = [
+      _bill('t1', [
+        {
+          'productId': 31,
+          'name': 'Trà đặc biệt',
+          'quantity': 4,
+          'selectedToppings': ['Trân châu'],
+        },
+      ]),
+    ];
+    final sold = soldQtyLookup(b, conversions: conversions, items: items);
+    final r = evaluateGoodsCheck([GoodsCheckLine(productId: '', productName: 'Trân châu', outQty: 0.3, returnQty: 0)], sold);
+    expect(r.rows.first.soldQty, closeTo(0.22, 1e-9));
+    expect(soldSourcesFor(r.rows.first.line, sold).map((x) => x.label).toList(),
+        ['4 Trà đặc biệt × 1 phần × 20 g', '4 phần topping × 35 g']);
+  });
+
   test('định lượng topping: ra / về theo kg, 1 phần = 35 g; topping chọn thêm + có sẵn trong trà (khớp web)', () {
     final items = goodsItemsFromRaw({
       'a': {'name': 'Trân châu', 'unit': 'kg', 'portionQty': 35, 'portionUnit': 'g'},

@@ -124,6 +124,21 @@ describe("goods-check", () => {
     expect(g.rows[0].soldQty).toBe(760);
   });
 
+  it("định lượng mặc định topping có sẵn trong trà: quy đổi theo phần dùng 20 g thay vì 35 g", () => {
+    const items = goodsItemsFromRaw({ a: { name: "Trân châu", unit: "kg", portionQty: 35, portionUnit: "g", inDrinkQty: 20 } });
+    expect(goodsItemLabel(items[0])).toBe("1 phần = 35 g · có sẵn trong trà = 20 g · ra / về theo kg");
+    const conversions = conversionsFromRaw([{ productId: "31", productName: "Trà đặc biệt", components: [{ name: "Trân châu", qty: 1 }] }]);
+    const b = [bill("t1", [{ productId: 31, name: "Trà đặc biệt", quantity: 4, selectedToppings: ["Trân châu"] }])];
+    const sold = soldQtyLookup(b, { conversions, items });
+    // có sẵn: 4 × 20 g = 80 g; chọn thêm: 4 × 35 g = 140 g → 0,22 kg
+    const r = evaluateGoodsCheck([{ productId: "", productName: "Trân châu", outQty: 0.3, returnQty: 0 }], sold);
+    expect(r.rows[0]).toMatchObject({ unit: "kg", soldQty: 0.22 });
+    expect(soldSourcesFor({ productId: "", productName: "Trân châu" }, sold).map((x) => x.label)).toEqual([
+      "4 Trà đặc biệt × 1 phần × 20 g",
+      "4 phần topping × 35 g",
+    ]);
+  });
+
   it("topping trùng món bán có mã: dòng có mã vẫn cộng phần topping", () => {
     const items = goodsItemsFromRaw([{ name: "Trân châu", unit: "phần" }]);
     const b = [

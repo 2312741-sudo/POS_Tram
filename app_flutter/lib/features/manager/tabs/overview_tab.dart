@@ -785,6 +785,26 @@ class _OverviewTabState extends State<OverviewTab> {
               ],
             ],
           ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildActionShortcut(
+                  label: 'Đối Chiếu Ra / Về',
+                  icon: LucideIcons.arrowLeftRight,
+                  color: context.tc.warning,
+                  onTap: () => context.push('/goods-check'),
+                ),
+              ),
+              // Giữ cùng bề rộng ô với 2 hàng trên (4 cột)
+              const SizedBox(width: 10),
+              const Expanded(child: SizedBox()),
+              const SizedBox(width: 10),
+              const Expanded(child: SizedBox()),
+              const SizedBox(width: 10),
+              const Expanded(child: SizedBox()),
+            ],
+          ),
           const SizedBox(height: 30),
         ],
       ),

@@ -113,14 +113,20 @@ class GoodsItem {
   final String unit;
   final double portionQty;
   final String portionUnit;
-  const GoodsItem({required this.name, required this.unit, this.portionQty = 1, String? portionUnit})
+  /// Định lượng mặc định khi topping CÓ SẴN trong trà (cùng đơn vị phần). 0 → bằng 1 phần thêm.
+  final double inDrinkQty;
+  const GoodsItem({required this.name, required this.unit, this.portionQty = 1, String? portionUnit, this.inDrinkQty = 0})
       : portionUnit = portionUnit ?? unit;
+
+  /// Lượng 1 phần có sẵn trong trà (chưa khai → bằng 1 phần thêm)
+  double get inDrinkOrPortion => inDrinkQty > 0 ? inDrinkQty : portionQty;
 
   Map<String, dynamic> toMap() => {
         'name': name,
         'unit': unit,
         'portionQty': _num(portionQty),
         'portionUnit': portionUnit.isEmpty ? unit : portionUnit,
+        if (inDrinkQty > 0) 'inDrinkQty': _num(inDrinkQty),
       };
 }
 
@@ -139,11 +145,14 @@ List<GoodsItem> goodsItemsFromRaw(Object? raw) {
     final pqRaw = v['portionQty'];
     final pq = pqRaw is num ? pqRaw.toDouble() : double.tryParse('${pqRaw ?? ''}') ?? 0;
     final pu = (v['portionUnit'] ?? '').toString().trim();
+    final dqRaw = v['inDrinkQty'];
+    final dq = dqRaw is num ? dqRaw.toDouble() : double.tryParse('${dqRaw ?? ''}') ?? 0;
     out.add(GoodsItem(
       name: name,
       unit: unit,
       portionQty: pq.isFinite && pq > 0 ? pq : 1,
       portionUnit: pu.isEmpty ? unit : pu,
+      inDrinkQty: dq.isFinite && dq > 0 ? dq : 0,
     ));
   }
   return out;
@@ -153,7 +162,8 @@ List<GoodsItem> goodsItemsFromRaw(Object? raw) {
 String goodsItemLabel(GoodsItem it) {
   final unit = it.unit.isEmpty ? 'phần' : it.unit;
   final pu = it.portionUnit.isEmpty ? unit : it.portionUnit;
-  return '1 phần = ${fmtGoodsQty(it.portionQty)} $pu · ra / về theo $unit';
+  final inDrink = it.inDrinkQty > 0 ? ' · có sẵn trong trà = ${fmtGoodsQty(it.inDrinkQty)} $pu' : '';
+  return '1 phần = ${fmtGoodsQty(it.portionQty)} $pu$inDrink · ra / về theo $unit';
 }
 
 // ==================== BỘ QUY ĐỔI ====================
@@ -372,6 +382,13 @@ GoodsAmount _portionAmount(Map<String, GoodsItem> items, String name, double por
   return GoodsAmount.of(portions * it.portionQty, it.portionUnit.isEmpty ? it.unit : it.portionUnit);
 }
 
+/// Lượng dùng cho [portions] phần topping CÓ SẴN trong món (bộ quy đổi): theo định lượng "có sẵn trong trà" nếu đã khai
+GoodsAmount _inDrinkAmount(Map<String, GoodsItem> items, String name, double portions) {
+  final it = items[normalizeGoodsName(name)];
+  if (it == null) return GoodsAmount.of(portions, '');
+  return GoodsAmount.of(portions * it.inDrinkOrPortion, it.portionUnit.isEmpty ? it.unit : it.portionUnit);
+}
+
 /// Lượng đã bán theo hàng từ hóa đơn ĐÃ THANH TOÁN; [shiftId] → chỉ hóa đơn thuộc ca đó (cùng cách tính tiền ca két). Gồm:
 ///  - món bán (× định lượng nếu món đó có khai định lượng),
 ///  - topping khách chọn thêm (số phần × định lượng),
@@ -442,6 +459,11 @@ SoldLookup soldQtyLookup(
     return it == null ? '' : ' × ${fmtGoodsQty(it.portionQty)} ${it.portionUnit.isEmpty ? it.unit : it.portionUnit}';
   }
 
+  String inDrinkLabel(String name) {
+    final it = itemMap[normalizeGoodsName(name)];
+    return it == null ? '' : ' × ${fmtGoodsQty(it.inDrinkOrPortion)} ${it.portionUnit.isEmpty ? it.unit : it.portionUnit}';
+  }
+
   for (final r in raw.values) {
     // Chính món bán
     final selfLabel = portionLabel(r.name);
@@ -452,10 +474,10 @@ SoldLookup soldQtyLookup(
     if (conv == null) continue;
     for (final c in conv.components) {
       final measured = goodsUnitInfo(c.unit).cat != GoodsUnitCat.count;
-      final a = measured ? GoodsAmount.of(r.qty * c.qty, c.unit) : _portionAmount(itemMap, c.name, r.qty * c.qty);
+      final a = measured ? GoodsAmount.of(r.qty * c.qty, c.unit) : _inDrinkAmount(itemMap, c.name, r.qty * c.qty);
       final label = measured
           ? '${fmtGoodsQty(r.qty)} ${r.name} × ${fmtGoodsQty(c.qty)} ${c.unit}'
-          : '${fmtGoodsQty(r.qty)} ${r.name} × ${fmtGoodsQty(c.qty)} phần${portionLabel(c.name)}';
+          : '${fmtGoodsQty(r.qty)} ${r.name} × ${fmtGoodsQty(c.qty)} phần${inDrinkLabel(c.name)}';
       add(c.productId, c.name, a, SoldSource(label, false));
     }
   }
