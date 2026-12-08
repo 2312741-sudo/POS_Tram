@@ -45,8 +45,8 @@ class AppUpdateService {
       return PackageInfo(
         appName: 'POS Trạm',
         packageName: 'com.example.tramapp',
-        version: '1.1.4',
-        buildNumber: '19',
+        version: '1.1.5',
+        buildNumber: '20',
       );
     }
   }
