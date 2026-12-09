@@ -27,11 +27,19 @@ for (let i = 2; i < process.argv.length; i++) {
 }
 const DAYS = Math.max(1, Number(args.days) || 7);
 
-admin.initializeApp({
-  credential: admin.credential.applicationDefault(),
-  databaseURL: process.env.DATABASE_URL || DEFAULT_DATABASE_URL,
-});
+const DATABASE_URL = process.env.DATABASE_URL || DEFAULT_DATABASE_URL;
+const credential = admin.credential.applicationDefault();
+admin.initializeApp({ credential, databaseURL: DATABASE_URL });
 const db = admin.database();
+
+/** Chỉ lấy danh sách khóa con (không tải nội dung) — firebase-admin không có shallow() nên đọc qua REST */
+async function shallowKeys(p) {
+  const { access_token: token } = await credential.getAccessToken();
+  const res = await fetch(`${DATABASE_URL}/${p}.json?shallow=true&access_token=${encodeURIComponent(token)}`);
+  if (!res.ok) throw new Error(`Đọc ${p} lỗi HTTP ${res.status}`);
+  const v = await res.json();
+  return v && typeof v === "object" ? Object.keys(v) : [];
+}
 
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 const sizeOf = (v) => (v == null ? 0 : Buffer.byteLength(JSON.stringify(v), "utf8"));
@@ -39,8 +47,12 @@ const count = (v) => (v && typeof v === "object" ? Object.keys(v).length : 0);
 
 async function storeCodes() {
   if (typeof args.stores === "string") return args.stores.split(",").map((s) => s.trim()).filter(Boolean);
-  const snap = await db.ref("stores").shallow().get();
-  return Object.keys(snap.val() || {}).sort();
+  try {
+    return (await shallowKeys("stores")).sort();
+  } catch (e) {
+    console.error(`Không tự lấy được danh sách chi nhánh (${e.message}). Chạy lại với --stores TRAM01,TRAM02,…`);
+    process.exit(1);
+  }
 }
 
 async function timed(label, fn) {
@@ -129,8 +141,7 @@ async function diagnoseStore(code) {
 
   // Toàn bộ hóa đơn (để biết node lớn cỡ nào) — chỉ đếm số khóa, không tải nội dung
   for (const node of ["bills", "history", "kitchen_orders", "audit_logs", "cash_shifts", "online_orders"]) {
-    const snap = await db.ref(`${base}/${node}`).shallow().get().catch(() => null);
-    out[`${node}Count`] = count(snap?.val());
+    out[`${node}Count`] = await shallowKeys(`${base}/${node}`).then((k) => k.length).catch(() => "?");
   }
   return out;
 }

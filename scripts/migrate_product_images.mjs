@@ -82,8 +82,12 @@ async function listTargetStores(db, storesFlag) {
       .map((s) => s.trim())
       .filter(Boolean);
   }
-  const snap = await db.ref("stores").shallow().get();
-  const val = snap.val();
+  // firebase-admin không có shallow() → đọc danh sách chi nhánh qua REST ?shallow=true
+  const databaseURL = process.env.DATABASE_URL || DEFAULT_DATABASE_URL;
+  const { access_token: token } = await admin.app().options.credential.getAccessToken();
+  const res = await fetch(`${databaseURL}/stores.json?shallow=true&access_token=${encodeURIComponent(token)}`);
+  if (!res.ok) throw new Error(`Không đọc được danh sách chi nhánh (HTTP ${res.status}). Dùng --stores TRAM01,TRAM02…`);
+  const val = await res.json();
   return val && typeof val === "object" ? Object.keys(val).sort() : [];
 }
 
