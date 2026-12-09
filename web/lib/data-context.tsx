@@ -3,6 +3,7 @@ import { resolveStaffUid } from "./staff-key";
 import { businessDayRange, businessDayStartFor, normalizeBusinessDayStart, setBusinessDayConfig } from "./business-day";
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { db, auth, functions } from "./firebase";
+import { readStoreMetaCache, writeStoreMetaCache } from "./store-meta-cache";
 import { ref, onValue, set, update, remove, get, push, query, limitToLast, orderByChild, startAt } from "firebase/database";
 import { sanitizeHistoryOrder } from "./bill-sanitize";
 import { invalidateRangeBillsCache, mergeRawSnapshots } from "./bill-range";
@@ -599,6 +600,11 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
   const [historyLoaded, setHistoryLoaded] = useState<boolean>(false);
   const [authUid, setAuthUid] = useState<string | null>(null);
   const [allowedStoreCodes, setAllowedStoreCodes] = useState<string[]>([]);
+  // Đã biết danh sách chi nhánh (từ bộ nhớ lần trước hoặc userIndex) — chưa biết thì chưa tải node nặng, để yêu cầu
+  // nhỏ (userIndex, storeInfo) không phải xếp hàng sau vài MB thực đơn / hóa đơn trên cùng kết nối
+  const [storeCodesReady, setStoreCodesReady] = useState(false);
+  // Thông tin chi nhánh đang lấy từ bộ nhớ lần trước → vẫn đọc lại từ máy chủ
+  const staleStoreInfoRef = useRef<Set<string>>(new Set());
   const [liveDayKey, setLiveDayKey] = useState<string>(() => businessToday(Date.now(), 0));
   // Số màn đang cần thực đơn của MỌI chi nhánh (xem requestAllStoreProducts)
   const [allProductsWanted, setAllProductsWanted] = useState(0);
@@ -873,9 +879,12 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
     let isMounted = true;
     let unsubUserIndex: (() => void) | null = null;
 
-    const loadAllStoreInfos = async (codes: string[]) => {
-      const missing = codes.filter((c) => c && !storeInfoByCodeRef.current[c]);
-      if (missing.length === 0) return;
+    const loadAllStoreInfos = async (codes: string[], uid?: string) => {
+      const missing = codes.filter((c) => c && (!storeInfoByCodeRef.current[c] || staleStoreInfoRef.current.has(c)));
+      if (missing.length === 0) {
+        if (uid) writeStoreMetaCache(uid, codes, storeInfoByCodeRef.current);
+        return;
+      }
       const results = await Promise.all(
         missing.map(async (code) => {
           try {
@@ -894,10 +903,12 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
         if (storeInfoByCodeRef.current[code] && prevMin !== nextMin) startChanged = true;
         else if (!storeInfoByCodeRef.current[code] && nextMin !== 0) startChanged = true;
         storeInfoByCodeRef.current[code] = info;
+        staleStoreInfoRef.current.delete(code);
       }
       if (startChanged) {
         setBusinessDayConfigVersion((v) => v + 1);
       }
+      if (uid) writeStoreMetaCache(uid, codes, storeInfoByCodeRef.current);
       processStoreDataMap(storeDataMapRef.current);
     };
 
@@ -911,6 +922,8 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       if (!fbUser) {
         setAuthUid(null);
         setAllowedStoreCodes([]);
+        setStoreCodesReady(false);
+        staleStoreInfoRef.current.clear();
         storeInfoByCodeRef.current = {};
         storeDataMapRef.current = {};
         billsOrHistorySyncedRef.current.clear();
@@ -919,12 +932,20 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       }
 
       setAuthUid(fbUser.uid);
-      const savedStore = typeof window !== "undefined" ? sessionStorage.getItem("tram_current_store") : null;
-      const initialFast = Array.from(
-        new Set([savedStore && savedStore !== "ALL" ? savedStore : "", "TRAM01"].filter(Boolean)),
-      );
-      setAllowedStoreCodes((prev) => (prev.length > 0 ? prev : initialFast));
-      void loadAllStoreInfos(initialFast);
+      const uid = fbUser.uid;
+      // Có danh sách chi nhánh của lần vào trước → hiện đủ chi nhánh + bắt đầu tải ngay; chưa có → chờ userIndex (nhỏ)
+      const cached = readStoreMetaCache(uid);
+      if (cached) {
+        for (const [code, info] of Object.entries(cached.infos)) {
+          if (!storeInfoByCodeRef.current[code] && info && typeof info === "object") {
+            storeInfoByCodeRef.current[code] = info;
+            staleStoreInfoRef.current.add(code);
+          }
+        }
+        setAllowedStoreCodes((prev) => (prev.length > 0 ? prev : cached.codes));
+        setStoreCodesReady(true);
+        processStoreDataMap(storeDataMapRef.current);
+      }
 
       const userIndexRef = ref(db, `userIndex/${fbUser.uid}`);
       unsubUserIndex = onValue(
@@ -939,14 +960,17 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
               delete storeInfoByCodeRef.current[k];
             }
           }
+          // Gửi yêu cầu storeInfo TRƯỚC khi mở luồng nghe node nặng (effect chạy sau lần vẽ tới)
+          void loadAllStoreInfos(candidateStores, uid);
           setAllowedStoreCodes(candidateStores);
-          void loadAllStoreInfos(candidateStores);
+          setStoreCodesReady(true);
         },
         (error) => {
           if (!isMounted) return;
           console.warn("[data-context] Không thể đọc userIndex:", error.message);
-          setAllowedStoreCodes(["TRAM01"]);
           void loadAllStoreInfos(["TRAM01"]);
+          setAllowedStoreCodes(["TRAM01"]);
+          setStoreCodesReady(true);
         },
       );
     });
@@ -993,7 +1017,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       new Set((allowedStoreCodes.length > 0 ? allowedStoreCodes : ["TRAM01"]).filter(Boolean)),
     );
     // Chi nhánh đang chọn (hoặc mọi chi nhánh khi chọn "ALL"): đọc đủ mọi node.
-    const fullCodes = !authUid
+    const fullCodes = !authUid || !storeCodesReady
       ? []
       : currentStoreCode && currentStoreCode !== "ALL"
         ? [currentStoreCode]
@@ -1001,7 +1025,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
     // Các chi nhánh còn lại vẫn đọc node nhẹ (thông tin, tài khoản, thực đơn, bàn, hóa đơn HÔM NAY) — các màn có ô
     // chọn chi nhánh (Tài khoản, Chi nhánh, Thực đơn…) cần số của MỌI chi nhánh; thiếu → chỉ chi nhánh đang chọn có
     // dữ liệu, các chi nhánh khác hiện 0 tới khi bấm vào. Node nặng (nhật ký, ca két, đơn online) chỉ đọc chi nhánh đang chọn.
-    const targetCodes = !authUid ? [] : Array.from(new Set([...fullCodes, ...allowedCodes]));
+    const targetCodes = !authUid || !storeCodesReady ? [] : Array.from(new Set([...fullCodes, ...allowedCodes]));
     const FULL_ONLY_NODES = new Set<string>(["audit_logs", "online_orders", "cash_shifts"]);
     // Thực đơn (ảnh base64 tới vài MB / chi nhánh): chi nhánh không chọn chỉ tải khi màn Thực đơn cần
     const skipForLight = (child: string) => FULL_ONLY_NODES.has(child) || (child === "products" && !wantAllProducts);
@@ -1148,7 +1172,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       }
       storeListeners.clear();
     };
-  }, [authUid, allowedStoreCodes, currentStoreCode, liveDayKey, businessDayConfigVersion, processStoreDataMap, wantAllProducts]);
+  }, [authUid, allowedStoreCodes, currentStoreCode, liveDayKey, businessDayConfigVersion, processStoreDataMap, wantAllProducts, storeCodesReady]);
 
   // Compute allTables (Flattened from all branches)
   const allTables = useMemo(() => {
