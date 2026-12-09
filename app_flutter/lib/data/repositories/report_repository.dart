@@ -3,7 +3,7 @@ import '../../core/domain/customer_search.dart';
 import '../../core/domain/shift_scope.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'dart:async';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:cloud_firestore/cloud_firestore.dart' hide Transaction, Query;
 import 'rtdb_query_once.dart';
 import 'rtdb_rest_query.dart';
@@ -1198,6 +1198,22 @@ class ReportRepository {
   /// 01/11/2026 00:00 (giờ VN): từ đây mọi hóa đơn app + web đều có `timestamp` số.
   static final int _legacyCutoffMs = DateTime.utc(2026, 10, 31, 17).millisecondsSinceEpoch;
 
+  /// 03/12/2026 00:00 giờ VN: từ đây (đo trên dữ liệu thật 09/12) mọi hóa đơn có `timestamp` số và `bills` / `history`
+  /// giống hệt nhau → đoạn từ mốc này chỉ đọc `history` theo `timestamp` + `cancelledAt` (trước đây 2 node × 3 trường =
+  /// tải mỗi hóa đơn ~4 lần). Khớp web SINGLE_NODE_FROM_MS.
+  static final int singleNodeFromMs = DateTime.utc(2026, 12, 2, 17).millisecondsSinceEpoch;
+
+  /// Chia [fromMs, toMs] tại [cutoffMs]: `full` = đoạn trước mốc (đọc đủ), `single` = đoạn từ mốc (chỉ history).
+  @visibleForTesting
+  static ({List<int>? full, List<int>? single}) splitRangeAtSingleNode(int fromMs, int toMs, [int? cutoffMs]) {
+    final c = cutoffMs ?? singleNodeFromMs;
+    if (toMs < fromMs) return (full: null, single: null);
+    return (
+      full: fromMs < c ? [fromMs, toMs < c - 1 ? toMs : c - 1] : null,
+      single: toMs >= c ? [fromMs > c ? fromMs : c, toMs] : null,
+    );
+  }
+
   Future<({Object? bills, Object? history})> _getLegacyBillsRaw(String code, {bool online = true}) async {
     final cached = _legacyRawByStore[code];
     if (cached != null) return cached;
@@ -1239,7 +1255,7 @@ class ReportRepository {
     // `timestamp` nhưng luôn có `createdAt`). Bỏ `createdAt` từng làm tháng 11 chỉ còn vài ngày cuối (28 triệu / 428
     // đơn). createdAt nới về trước 24h để gồm đơn tạo hôm trước, thanh toán trong khoảng; lọc lại theo ngày ở dưới.
     // Web cũng đọc đủ 3 trường này.
-    final createdFromMs = fromMs - 24 * 3600 * 1000;
+    final plan = splitRangeAtSingleNode(fromMs, toMs);
     // Hóa đơn cũ không có `timestamp` số chỉ có ở dữ liệu TRƯỚC [_legacyCutoffMs] (từ đó app + web luôn ghi
     // timestamp). Quét chúng = tải TOÀN BỘ hóa đơn cũ (có thể rất lớn → app đứng, sơ đồ bàn không mở được) → chỉ quét
     // khi khoảng cần xem bắt đầu trước mốc này; biểu đồ 7 ngày / hôm nay / tháng này không quét nữa.
@@ -1248,14 +1264,24 @@ class ReportRepository {
         : Future.value((bills: null as Object?, history: null as Object?));
     final List<Object?> queryResults;
     final ({Object? bills, Object? history}) legacy;
+    final full = plan.full;
+    final single = plan.single;
     try {
       queryResults = await Future.wait<Object?>([
-        _serverRangeGet(bRef, 'timestamp', startAt: fromMs, endAt: toMs),
-        _serverRangeGet(bRef, 'cancelledAt', startAt: fromMs, endAt: toMs),
-        _serverRangeGet(hRef, 'timestamp', startAt: fromMs, endAt: toMs),
-        _serverRangeGet(hRef, 'cancelledAt', startAt: fromMs, endAt: toMs),
-        _serverRangeGet(bRef, 'createdAt', startAt: createdFromMs, endAt: toMs),
-        _serverRangeGet(hRef, 'createdAt', startAt: createdFromMs, endAt: toMs),
+        // Đoạn trước mốc: đủ 2 node × 3 trường (dữ liệu cũ có đơn thiếu timestamp)
+        if (full != null) ...[
+          _serverRangeGet(bRef, 'timestamp', startAt: full[0], endAt: full[1]),
+          _serverRangeGet(bRef, 'cancelledAt', startAt: full[0], endAt: full[1]),
+          _serverRangeGet(hRef, 'timestamp', startAt: full[0], endAt: full[1]),
+          _serverRangeGet(hRef, 'cancelledAt', startAt: full[0], endAt: full[1]),
+          _serverRangeGet(bRef, 'createdAt', startAt: full[0] - 24 * 3600 * 1000, endAt: full[1]),
+          _serverRangeGet(hRef, 'createdAt', startAt: full[0] - 24 * 3600 * 1000, endAt: full[1]),
+        ] else ...List<Future<Object?>>.filled(6, Future<Object?>.value(null)),
+        // Đoạn từ mốc: chỉ history theo giờ thanh toán + giờ hủy
+        if (single != null) ...[
+          _serverRangeGet(hRef, 'timestamp', startAt: single[0], endAt: single[1]),
+          _serverRangeGet(hRef, 'cancelledAt', startAt: single[0], endAt: single[1]),
+        ] else ...List<Future<Object?>>.filled(2, Future<Object?>.value(null)),
       ]);
       legacy = await legacyFuture;
     } catch (e) {
@@ -1272,6 +1298,8 @@ class ReportRepository {
       queryResults[2],
       queryResults[3],
       queryResults[5],
+      queryResults[6],
+      queryResults[7],
       legacy.history,
     ]);
 

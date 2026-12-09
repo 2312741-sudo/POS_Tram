@@ -224,6 +224,13 @@ function sanitizeAndDeduplicateMerged(
 /** 01/11/2026 00:00 giờ VN: từ đây app + web luôn ghi `timestamp` số cho hóa đơn. */
 export const LEGACY_CUTOFF_MS = Date.UTC(2026, 9, 31, 17);
 
+/**
+ * 03/12/2026 00:00 giờ VN: từ đây (đo trên dữ liệu thật 09/12, scripts/diagnose_load_size.mjs) mọi hóa đơn đều có
+ * `timestamp` số và `bills` / `history` giống hệt nhau (ghi cùng một lệnh). Đoạn từ mốc này chỉ cần đọc `history`
+ * theo `timestamp` + `cancelledAt` — trước đây đọc cả 2 node × 3 trường = tải mỗi hóa đơn ~4 lần.
+ */
+export const SINGLE_NODE_FROM_MS = Date.UTC(2026, 11, 2, 17);
+
 async function fetchLegacyProbeForStore(db: Database, storeCode: string): Promise<LegacyProbeEntry> {
   const cached = legacyProbeCache.get(storeCode);
   if (cached) return cached;
@@ -287,14 +294,29 @@ export async function fetchStoreBillsInRange(
     const { fromMs, toMs } = buildBusinessRangeBounds(fromYmd, toYmd, cleanStart);
     const billsRef = ref(db, `stores/${storeCode}/bills`);
     const historyRef = ref(db, `stores/${storeCode}/history`);
+    const range = (r: typeof billsRef, field: string, a: number, b: number) =>
+      get(query(r, orderByChild(field), startAt(a), endAt(b))).then(snapToRawVal);
 
-    const [bTs, bCr, bCa, hTs, hCr, hCa, legacy] = await Promise.all([
-      get(query(billsRef, orderByChild("timestamp"), startAt(fromMs), endAt(toMs))),
-      get(query(billsRef, orderByChild("createdAt"), startAt(fromMs), endAt(toMs))),
-      get(query(billsRef, orderByChild("cancelledAt"), startAt(fromMs), endAt(toMs))),
-      get(query(historyRef, orderByChild("timestamp"), startAt(fromMs), endAt(toMs))),
-      get(query(historyRef, orderByChild("createdAt"), startAt(fromMs), endAt(toMs))),
-      get(query(historyRef, orderByChild("cancelledAt"), startAt(fromMs), endAt(toMs))),
+    const plan = splitRangeAtSingleNode(fromMs, toMs);
+    const [oldPart, newPart, legacy] = await Promise.all([
+      // Đoạn cũ: đọc đủ 2 node × (timestamp, createdAt, cancelledAt) — dữ liệu cũ có đơn thiếu timestamp
+      plan.full
+        ? Promise.all([
+            range(billsRef, "timestamp", plan.full[0], plan.full[1]),
+            range(billsRef, "createdAt", plan.full[0], plan.full[1]),
+            range(billsRef, "cancelledAt", plan.full[0], plan.full[1]),
+            range(historyRef, "timestamp", plan.full[0], plan.full[1]),
+            range(historyRef, "createdAt", plan.full[0], plan.full[1]),
+            range(historyRef, "cancelledAt", plan.full[0], plan.full[1]),
+          ])
+        : Promise.resolve([]),
+      // Đoạn mới: chỉ history theo giờ thanh toán + giờ hủy
+      plan.single
+        ? Promise.all([
+            range(historyRef, "timestamp", plan.single[0], plan.single[1]),
+            range(historyRef, "cancelledAt", plan.single[0], plan.single[1]),
+          ])
+        : Promise.resolve([]),
       // Hóa đơn thiếu `timestamp` số chỉ có trước 01/11/2026 → chỉ quét khi khoảng xem bắt đầu trước mốc đó
       // (quét = tải toàn bộ hóa đơn cũ, rất nặng).
       fromMs < LEGACY_CUTOFF_MS
@@ -302,18 +324,8 @@ export async function fetchStoreBillsInRange(
         : Promise.resolve<LegacyProbeEntry>({ bills: {}, history: {} }),
     ]);
 
-    const mergedBills = mergeRawSnapshots([
-      snapToRawVal(bTs),
-      snapToRawVal(bCr),
-      snapToRawVal(bCa),
-      legacy.bills,
-    ]);
-    const mergedHistory = mergeRawSnapshots([
-      snapToRawVal(hTs),
-      snapToRawVal(hCr),
-      snapToRawVal(hCa),
-      legacy.history,
-    ]);
+    const mergedBills = mergeRawSnapshots([...oldPart.slice(0, 3), legacy.bills]);
+    const mergedHistory = mergeRawSnapshots([...oldPart.slice(3), ...newPart, legacy.history]);
 
     bills = sanitizeAndDeduplicateMerged(mergedHistory, mergedBills, storeCode, storeName);
   }
@@ -326,6 +338,22 @@ export async function fetchStoreBillsInRange(
     });
   }
   return bills;
+}
+
+/**
+ * Chia khoảng [fromMs, toMs] tại SINGLE_NODE_FROM_MS: `full` = đoạn trước mốc (đọc đủ), `single` = đoạn từ mốc (chỉ
+ * history). Đoạn nào không có thì null.
+ */
+export function splitRangeAtSingleNode(
+  fromMs: number,
+  toMs: number,
+  cutoffMs: number = SINGLE_NODE_FROM_MS,
+): { full: [number, number] | null; single: [number, number] | null } {
+  if (toMs < fromMs) return { full: null, single: null };
+  return {
+    full: fromMs < cutoffMs ? [fromMs, Math.min(toMs, cutoffMs - 1)] : null,
+    single: toMs >= cutoffMs ? [Math.max(fromMs, cutoffMs), toMs] : null,
+  };
 }
 
 /** Đọc hóa đơn một lần qua nhiều chi nhánh — mỗi chi nhánh dùng đúng `businessDayStartMinute` riêng. */
