@@ -449,6 +449,11 @@ interface DashboardContextType {
   loading: boolean;
   historyLoaded: boolean;
   refreshAll: () => void;
+  /**
+   * Thực đơn kèm ảnh rất nặng → chi nhánh KHÔNG đang chọn chỉ tải thực đơn khi có màn cần (màn Thực đơn: đếm món
+   * từng chi nhánh, chép món). Gọi trong useEffect, trả về hàm nhả khi rời màn.
+   */
+  requestAllStoreProducts: () => () => void;
 }
 
 const DashboardContext = createContext<DashboardContextType>({
@@ -494,6 +499,7 @@ const DashboardContext = createContext<DashboardContextType>({
   loading: true,
   historyLoaded: false,
   refreshAll: () => {},
+  requestAllStoreProducts: () => () => {},
 });
 
 // Helper to strip heavy base64 strings from history items to optimize memory & render speed
@@ -594,6 +600,13 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
   const [authUid, setAuthUid] = useState<string | null>(null);
   const [allowedStoreCodes, setAllowedStoreCodes] = useState<string[]>([]);
   const [liveDayKey, setLiveDayKey] = useState<string>(() => businessToday(Date.now(), 0));
+  // Số màn đang cần thực đơn của MỌI chi nhánh (xem requestAllStoreProducts)
+  const [allProductsWanted, setAllProductsWanted] = useState(0);
+  const wantAllProducts = allProductsWanted > 0;
+  const requestAllStoreProducts = useCallback(() => {
+    setAllProductsWanted((n) => n + 1);
+    return () => setAllProductsWanted((n) => Math.max(0, n - 1));
+  }, []);
   const [businessDayConfigVersion, setBusinessDayConfigVersion] = useState<number>(0);
 
   const storeInfoByCodeRef = useRef<Record<string, Record<string, unknown>>>({});
@@ -990,6 +1003,8 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
     // dữ liệu, các chi nhánh khác hiện 0 tới khi bấm vào. Node nặng (nhật ký, ca két, đơn online) chỉ đọc chi nhánh đang chọn.
     const targetCodes = !authUid ? [] : Array.from(new Set([...fullCodes, ...allowedCodes]));
     const FULL_ONLY_NODES = new Set<string>(["audit_logs", "online_orders", "cash_shifts"]);
+    // Thực đơn (ảnh base64 tới vài MB / chi nhánh): chi nhánh không chọn chỉ tải khi màn Thực đơn cần
+    const skipForLight = (child: string) => FULL_ONLY_NODES.has(child) || (child === "products" && !wantAllProducts);
 
     // Xóa dữ liệu của các chi nhánh không còn nằm trong targetCodes để không rò sang màn đang chọn
     for (const code of Object.keys(storeDataMap)) {
@@ -1016,7 +1031,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       );
       const dayStart = businessDayRange(businessToday(now, startMin), startMin).start;
       const isFull = fullCodes.includes(code);
-      const subKey = `${code}:${dayStart}:${isFull ? "full" : "light"}`;
+      const subKey = `${code}:${dayStart}:${isFull ? "full" : wantAllProducts ? "light+products" : "light"}`;
 
       if (storeListeners.get(code)?.subKey === subKey) return;
       if (storeListeners.has(code)) {
@@ -1027,7 +1042,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       const nodes: RtdbNode = storeDataMap[code] || {};
       if (!isFull) {
         // Chi nhánh vừa bỏ chọn: bỏ node nặng còn sót để không hiện dữ liệu cũ đã ngừng cập nhật
-        for (const child of FULL_ONLY_NODES) delete nodes[child];
+        for (const child of STORE_CHILD_NODES) if (skipForLight(child)) delete nodes[child];
         if (Object.keys(nodes).length > 0) storeDataMap[code] = { ...nodes };
         else delete storeDataMap[code];
       }
@@ -1051,7 +1066,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
 
       const unsubs: Array<() => void> = [];
       for (const child of STORE_CHILD_NODES) {
-        if (!isFull && FULL_ONLY_NODES.has(child)) continue;
+        if (!isFull && skipForLight(child)) continue;
         if (child === "bills" || child === "history") {
           const chunks = child === "bills" ? billsChunks : historyChunks;
           const baseRef = ref(db, `stores/${code}/${child}`);
@@ -1133,7 +1148,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       }
       storeListeners.clear();
     };
-  }, [authUid, allowedStoreCodes, currentStoreCode, liveDayKey, businessDayConfigVersion, processStoreDataMap]);
+  }, [authUid, allowedStoreCodes, currentStoreCode, liveDayKey, businessDayConfigVersion, processStoreDataMap, wantAllProducts]);
 
   // Compute allTables (Flattened from all branches)
   const allTables = useMemo(() => {
@@ -2574,6 +2589,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       loading,
       historyLoaded,
       refreshAll,
+      requestAllStoreProducts,
     }),
     [
       enrichedStores,
@@ -2617,6 +2633,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
       loading,
       historyLoaded,
       refreshAll,
+      requestAllStoreProducts,
     ]
   );
 

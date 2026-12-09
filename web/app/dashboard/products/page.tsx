@@ -106,7 +106,10 @@ export default function ProductsPage() {
     saveCategory,
     deleteCategory,
     loading: ctxLoading,
+    requestAllStoreProducts,
   } = useDashboardData();
+  // Màn này đếm / chép món giữa các chi nhánh → cần thực đơn của mọi chi nhánh (màn khác chỉ tải chi nhánh đang chọn)
+  useEffect(() => requestAllStoreProducts(), [requestAllStoreProducts]);
 
   const loading = ctxLoading && products.length === 0;
 
