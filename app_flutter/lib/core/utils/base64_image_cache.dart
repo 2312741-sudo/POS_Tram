@@ -5,7 +5,7 @@ import 'dart:typed_data';
 /// Bộ nhớ đệm LRU lưu bytes ảnh đã giải mã từ base64 theo mã món.
 /// Tránh gọi `base64Decode` đồng bộ trên UI thread mỗi lần dựng widget.
 class Base64ImageCache {
-  static const int maxEntries = 200;
+  static const int maxEntries = 60; // giữ ít để máy yếu không thiếu RAM
   static final LinkedHashMap<String, Uint8List> _cache = LinkedHashMap<String, Uint8List>();
 
   static String _cacheKey(String itemKey, String rawBase64) {

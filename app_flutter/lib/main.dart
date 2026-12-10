@@ -19,6 +19,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Giới hạn bộ nhớ ảnh đã giải mã (mặc định 100 MB) — máy RAM thấp (iPhone 11 Pro Max…) bị hệ điều hành tắt app
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 48 << 20;
   // Xóa file bộ nhớ tạm RTDB & ảnh đệm TRƯỚC khi khởi tạo Firebase nếu người dùng đã đánh dấu
   await LocalCacheResetService.runPendingCacheClearBeforeFirebaseInit();
   // Quyền xuất file (EXPORT_REPORTS / EXPORT_DATA) theo người đang đăng nhập

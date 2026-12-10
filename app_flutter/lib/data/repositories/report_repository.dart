@@ -16,6 +16,7 @@ import '../models/app_models.dart';
 import '../../core/permissions/app_permissions.dart';
 import 'seed_data.dart';
 import 'today_bills_store.dart';
+import 'open_shift_local_store.dart';
 import '../services/customer_import_service.dart';
 
 class ReportRepository {
@@ -45,6 +46,22 @@ class ReportRepository {
   /// Ca vừa mở cục bộ, chờ luồng realtime xác nhận (tránh khoảng trống khi mạng chậm).
   CashShiftModel? _optimisticOpenShift;
 
+  /// Ca đang mở nhớ trên máy — dùng khi app vừa mở lại (bị tắt vì thiếu RAM…) mà chưa có danh sách ca từ máy chủ.
+  final OpenShiftLocalStore _localOpenShift = OpenShiftLocalStore();
+
+  /// Đồng bộ bản nhớ trên máy theo danh sách ca hiện có (gọi sau mỗi lần cập nhật danh sách)
+  void _syncLocalOpenShift() {
+    final id = shiftIdentity;
+    final list = _cachedCashShiftsList;
+    if (id.uid.isEmpty || list == null || _cachedCashShiftsStoreCode != _currentStoreCode) return;
+    final own = findOwnOpenShift(list, uid: id.uid, username: id.username);
+    if (own != null && own.isOpen && (own.storeCode.isEmpty || own.storeCode == _currentStoreCode)) {
+      _localOpenShift.save(own, id.uid);
+    } else if (_optimisticOpenShift == null) {
+      _localOpenShift.clear(storeCode: _currentStoreCode);
+    }
+  }
+
   /// Ca ĐANG MỞ CỦA TÀI KHOẢN HIỆN TẠI (không bao giờ là ca của người khác).
   CashShiftModel? get activeShiftCache {
     final id = shiftIdentity;
@@ -57,6 +74,10 @@ class ReportRepository {
     if (o != null && o.isOpen && shiftOwnedBy(o, uid: id.uid, username: id.username)) {
       if (o.storeCode.isNotEmpty && o.storeCode != _currentStoreCode) return null;
       return o;
+    }
+    // Chưa có danh sách ca từ máy chủ (vừa mở lại app) → dùng ca đang mở đã nhớ trên máy
+    if (_cachedCashShiftsList == null || _cachedCashShiftsStoreCode != _currentStoreCode) {
+      return _localOpenShift.shiftFor(uid: id.uid, storeCode: _currentStoreCode);
     }
     return null;
   }
@@ -99,7 +120,10 @@ class ReportRepository {
         _getAuditLogsRef = getAuditLogsRef,
         _getCashShiftsRef = getCashShiftsRef,
         _todayBillsStore = todayBillsStore,
-        _onSwitchStore = onSwitchStore;
+        _onSwitchStore = onSwitchStore {
+    // Đọc sẵn ca đang mở đã nhớ trên máy để màn bán hàng có ngay khi app vừa mở lại
+    unawaited(_localOpenShift.load());
+  }
 
   DatabaseReference get _root => _getRoot();
   String get _currentStoreCode => _getCurrentStoreCode();
@@ -457,6 +481,7 @@ class ReportRepository {
       final list = _parseShifts(event.snapshot.value);
       _cachedCashShiftsList = list;
       if (list.any((s) => s.id == _optimisticOpenShift?.id)) _optimisticOpenShift = null;
+      _syncLocalOpenShift();
       return list;
     });
 
@@ -528,6 +553,7 @@ class ReportRepository {
       final list = _parseShifts(snap.value);
       _cachedCashShiftsList = list;
       _cachedCashShiftsStoreCode = _currentStoreCode;
+      _syncLocalOpenShift();
       return scopeVisibleShifts(list);
     } catch (_) {
       return scopeVisibleShifts(_cachedCashShiftsList ?? <CashShiftModel>[]);
@@ -536,6 +562,7 @@ class ReportRepository {
 
   /// Ca đang mở của TÀI KHOẢN HIỆN TẠI (null nếu tài khoản này chưa mở ca, dù người khác đang có ca mở).
   Future<CashShiftModel?> getCurrentOpenShift({bool forceRefresh = false}) async {
+    await _localOpenShift.load();
     final cached = activeShiftCache;
     if (!forceRefresh && cached != null && cached.isOpen) return cached;
     final id = shiftIdentity;
@@ -546,6 +573,7 @@ class ReportRepository {
       // Cập nhật bản sao thô để activeShiftCache/lọc dùng được ngay
       _cachedCashShiftsList = all;
       _cachedCashShiftsStoreCode = _currentStoreCode;
+      _syncLocalOpenShift();
       return findOwnOpenShift(all, uid: id.uid, username: id.username);
     } catch (_) {
       final c = activeShiftCache;
@@ -561,6 +589,7 @@ class ReportRepository {
     // Nhân viên xoay ca nhiều cửa hàng: phải chốt ca đang mở ở cửa hàng khác trước khi mở ca mới
     await _assertNoOpenShiftElsewhere(shift);
     _optimisticOpenShift = shift;
+    _localOpenShift.save(shift, id.uid.isNotEmpty ? id.uid : shift.staffUid);
     if (_cachedCashShiftsList != null) {
       _cachedCashShiftsList = [shift, ..._cachedCashShiftsList!.where((s) => s.id != shift.id)];
     }
@@ -734,6 +763,7 @@ class ReportRepository {
     final forced = !isOwnerOfShift;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (_optimisticOpenShift?.id == shift.id) _optimisticOpenShift = null;
+    _localOpenShift.clear(shiftId: shift.id);
     shift.status = 'CLOSED';
     shift.closedAt = nowMs;
     shift.actualCash = actualCash;

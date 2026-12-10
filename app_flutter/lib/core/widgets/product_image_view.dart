@@ -26,7 +26,15 @@ class ProductImageView extends StatelessWidget {
 
   String get _cacheKey => '${product.id}_${product.code}_${product.name}';
 
-  Widget _buildFallback() {
+  /// Số điểm ảnh cần giải mã theo bề rộng hiển thị (ảnh gốc có thể rất lớn — giải mã nguyên kích thước làm máy yếu
+  /// thiếu RAM và bị hệ điều hành tắt app). null nếu không biết bề rộng.
+  static int? decodeWidthFor(double? width, double devicePixelRatio) {
+    if (width == null || !width.isFinite || width <= 0) return null;
+    final dpr = devicePixelRatio.isFinite && devicePixelRatio > 0 ? devicePixelRatio.clamp(1.0, 3.0) : 2.0;
+    return (width * dpr).ceil();
+  }
+
+  Widget _buildFallback(int? decodeWidth) {
     final b64 = product.imageBase64?.trim() ?? '';
     if (b64.isNotEmpty) {
       final bytes = Base64ImageCache.decode(_cacheKey, b64);
@@ -36,6 +44,7 @@ class ProductImageView extends StatelessWidget {
           width: width,
           height: height,
           fit: fit,
+          cacheWidth: decodeWidth,
           gaplessPlayback: true,
           errorBuilder: (_, __, ___) => _buildAssetOrPlaceholder(),
         );
@@ -61,18 +70,20 @@ class ProductImageView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rawUrl = product.imageUrl?.trim() ?? '';
+    final decodeWidth = decodeWidthFor(width, MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0);
     if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
-      final memWidth = width != null && width!.isFinite ? (width! * 2).round() : null;
       return CachedNetworkImage(
         imageUrl: rawUrl,
         width: width,
         height: height,
         fit: fit,
-        memCacheWidth: memWidth,
-        placeholder: (_, __) => _buildFallback(),
-        errorWidget: (_, __, ___) => _buildFallback(),
+        memCacheWidth: decodeWidth,
+        // Đang tải ảnh: chỉ hiện khung chờ — KHÔNG giải mã base64 (trước đây mỗi món đều giải mã thêm 1 bản base64
+        // trong lúc chờ → gấp đôi RAM). Chỉ khi tải ảnh lỗi (mất mạng, chưa có trong bộ nhớ đệm) mới dùng base64.
+        placeholder: (_, __) => _buildAssetOrPlaceholder(),
+        errorWidget: (_, __, ___) => _buildFallback(decodeWidth),
       );
     }
-    return _buildFallback();
+    return _buildFallback(decodeWidth);
   }
 }
