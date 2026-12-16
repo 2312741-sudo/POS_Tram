@@ -157,7 +157,7 @@ class DailySalesAggregator {
       if (b.status == 'PAID') {
         acc.paidBillsCount += 1;
         acc.grossRevenue += b.subTotal;
-        acc.totalDiscount += b.totalDiscount;
+        acc.totalDiscount += b.reportTotalDiscount;
         acc.vatAmount += b.vatAmount;
         acc.netRevenue += b.finalAmount;
         final p = b.paymentPortions;
@@ -168,7 +168,8 @@ class DailySalesAggregator {
           acc.takeawayCount += 1;
           acc.takeawayRevenue += b.finalAmount;
         }
-      } else if (b.status == 'CANCELLED') {
+      } else if (b.isPaidCancel) {
+        // Đơn hủy CHƯA thanh toán chỉ tính vào món hủy, không phải đơn hủy (khớp Báo cáo tổng quan)
         acc.cancelledBillsCount += 1;
       }
     }
@@ -288,8 +289,19 @@ class _MutableDayAcc {
 class DailySalesLocalCache {
   DailySalesLocalCache._();
 
-  static const String keyPrefix = 'daily_sales_v1_';
-  static const String _keysIndex = 'daily_sales_v1_keys';
+  // v2: tổng giảm giá theo công thức báo cáo chung + không đếm đơn hủy chưa thanh toán → bỏ số cũ (v1)
+  static const String keyPrefix = 'daily_sales_v2_';
+  static const String _keysIndex = 'daily_sales_v2_keys';
+  static const String _legacyPrefix = 'daily_sales_v1_';
+  static bool _legacyPurged = false;
+
+  static Future<void> _purgeLegacy(SharedPreferences prefs) async {
+    if (_legacyPurged) return;
+    _legacyPurged = true;
+    for (final k in prefs.getKeys().where((k) => k.startsWith(_legacyPrefix)).toList()) {
+      await prefs.remove(k);
+    }
+  }
   static const int maxCachedDaysPerStore = 400;
 
   static String _storeKey(String storeCode, int startMin) =>
@@ -301,6 +313,7 @@ class DailySalesLocalCache {
   ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      await _purgeLegacy(prefs);
       final key = _storeKey(storeCode, businessDayStartMinute);
       final raw = prefs.getString(key);
       if (raw == null || raw.isEmpty) return {};

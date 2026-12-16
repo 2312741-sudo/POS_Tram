@@ -52,9 +52,14 @@ Hệ thống phân tách chiết khấu thành 4 tầng rõ rệt:
   $$\text{TotalDiscount} = \min\Big(\text{SubTotal}, \text{ItemDiscounts} + \text{BillDiscounts} + \text{PointsDiscount} + \text{ManualDiscount}\Big)$$
   *(Quy tắc chặn: Tổng giảm giá không được vượt quá Tổng doanh thu của hóa đơn).*
 
-### 2.3. Số tiền sau giảm giá (After Discount / Pre-VAT Amount)
+### 2.3. Doanh thu thuần (Net sale) — trước đây gọi "Doanh thu sau giảm giá" (cập nhật 12/2026)
 - **Công thức:**
   $$\text{AfterDiscount} = \text{SubTotal} - \text{TotalDiscount}$$
+- Đây là **Doanh thu thuần (Net sale)** trên MỌI báo cáo, màn hình và file Excel (web: `billNetSale`, app: `BillModel.reportNetSale`).
+- **Tổng giảm giá của hóa đơn** = `totalDiscount` (> 0); hóa đơn cũ thiếu thì = giảm trên dòng món + `discounts` + `pointsDiscount`
+  (web `billTotalDiscount`, app `reportTotalDiscount`). Tách thành 3 phần luôn cộng lại đúng bằng tổng:
+  Giảm giá món (giảm tay + KM theo món) · Giảm giá đơn / voucher · Đổi điểm.
+- **Tổng doanh thu của hóa đơn** = `subTotal` (> 0); thiếu thì cộng tiền gốc các món; không có món mới dùng `totalAmount`.
 
 ### 2.4. Thuế Giá trị gia tăng (VAT)
 - **Cấu hình:** Thuế suất VAT (`vatRate`) cấu hình linh hoạt theo cửa hàng tại `/stores/{storeCode}/storeInfo/defaultVatRate` (thường là $8.0\%$ hoặc $10.0\%$, một số đơn mang về hoặc ăn vặt là $0.0\%$).
@@ -71,13 +76,18 @@ Hệ thống phân tách chiết khấu thành 4 tầng rõ rệt:
   giảm món, làm tròn đồng, phần dư dồn vào phần cuối (`splitBillLines` / `allocateOrderDiscount`, web: `lib/topping-split.ts`,
   app: `lib/core/reports/topping_split.dart`).
 - Hệ quả: tổng Doanh thu thuần các món trong báo cáo Hiệu suất món ăn = Tổng doanh thu − Tổng giảm giá của Báo cáo tổng quan.
+- **Đối chiếu chéo tự động:** `web/test/report-consistency.test.ts` và `app_flutter/test/report_consistency_test.dart` dùng chung
+  `docs/report_consistency_cases.json` (giảm % đơn, voucher, đổi điểm, KM mua X tặng Y, topping, trả hỗn hợp, hóa đơn cũ, đơn hủy
+  chưa thanh toán, bill trùng id) và kiểm: Tổng quan = Hàng hóa = Nhóm hàng = Theo kỳ = Khung giờ = Thanh toán = Cuối ngày =
+  Danh sách hóa đơn = Chi tiết món = dòng TỔNG CỘNG của từng bảng / sheet Excel, và web = app từng đồng.
 
-### 2.5. Doanh thu thuần (Net sale / Final Amount)
-- **Doanh thu thuần của 1 hóa đơn:**
+### 2.5. Thực thu (Final Amount = tiền khách trả)
+- **Thực thu của 1 hóa đơn:**
   $$\text{FinalAmount} = \text{AfterDiscount} + \text{VatAmount}$$
-- **Doanh thu thuần tổng thể kỳ báo cáo:**
+- **Thực thu tổng thể kỳ báo cáo** (trường `netRevenue` trong code — tên trường giữ nguyên, nhãn hiển thị là "Thực thu"):
   $$\text{NetRevenue} = \sum_{b \in \text{PAID}} b.\text{finalAmount}$$
-- **Doanh thu thuần sau điều chỉnh (Net Revenue with Adjustments):**
+  = Tiền mặt + Chuyển khoản + Thẻ. Khi VAT = 0 thì Thực thu = Doanh thu thuần.
+- **Thực thu sau điều chỉnh (Net Revenue with Adjustments):**
   $$\text{NetRevenueAdjusted} = \text{NetRevenue} + \text{OtherIncome} - \text{RefundAmount}$$
   *(Trong đó $\text{OtherIncome}$ là thu khác ngoài bill, $\text{RefundAmount}$ là tổng số tiền hoàn trả khách của các đơn `REFUNDED`).*
 
@@ -162,7 +172,7 @@ Khi lọc dữ liệu hóa đơn vào các khoảng ngày/kỳ báo cáo, thứ 
 | Tổng tiền giảm giá | `totalDiscount` | `discountAmount` | `number` (int) | Gồm giảm món + bill + điểm |
 | Thuế suất VAT (%) | `vatRate` | `vatRate` | `number` (float) | Mặc định 8.0, 10.0 hoặc 0.0 |
 | Tiền thuế VAT | `vatAmount` | `vatAmount` | `number` (int) | Tính trên số tiền sau giảm giá |
-| Doanh thu thuần | `finalAmount` | `totalAmount` | `number` (int) | Số tiền thực tế khách trả |
+| Thực thu | `finalAmount` | `finalAmount` / `totalAmount` | `number` (int) | Số tiền thực tế khách trả (Doanh thu thuần + VAT) |
 | Hình thức thanh toán | `paymentMethod` | `paymentMethod` | `string` | `CASH`, `TRANSFER_QR`, `CARD` |
 | Mã ca làm việc | `shiftId` | `shiftId` | `string?` | Khóa ngoại liên kết ca két |
 
@@ -225,7 +235,7 @@ Mỗi báo cáo dưới đây được đặc tả tường minh gồm: Mục đ
 - **Mục đích:** Cung cấp bức tranh toàn cảnh về doanh số, lượng khách, dòng tiền và lợi nhuận gộp của cửa hàng trong kỳ chọn.
 - **Bộ lọc:** Cửa hàng (`storeCode`), Khoảng thời gian (`dateRange`: Hôm nay, Hôm qua, 7 ngày, Tháng này, Tùy chọn).
 - **Các chỉ số chính hiển thị (KPI Cards):**
-  1. *Doanh thu thuần*: $\text{NetRevenue} = \sum \text{finalAmount}$ (VND).
+  1. *Doanh thu thuần*: $\text{AfterDiscount} = \sum \text{subTotal} - \sum \text{totalDiscount}$ (VND); kèm *Thực thu* $= \sum \text{finalAmount}$.
   2. *Tổng doanh thu*: $\text{GrossRevenue} = \sum \text{subTotal}$ (VND).
   3. *Tổng giảm giá*: $\text{TotalDiscount} = \sum \text{totalDiscount}$ (VND).
   4. *Tiền thuế VAT*: $\text{VatTotal} = \sum \text{vatAmount}$ (VND).
@@ -465,11 +475,11 @@ Mỗi báo cáo dưới đây được đặc tả tường minh gồm: Mục đ
   - **Tab 1 - Tổng hợp:**
     - Tổng doanh thu: $\sum \text{subTotal}$.
     - Giảm giá: Giảm giá món, Giảm giá bill/voucher, Tích điểm.
-    - Doanh thu sau giảm giá: $\text{AfterDiscount}$.
+    - Doanh thu thuần: $\text{AfterDiscount}$.
     - Thuế GTGT VAT: $\sum \text{vatAmount}$.
-    - Doanh thu thuần: $\sum \text{finalAmount}$.
+    - Thực thu: $\sum \text{finalAmount}$ (= Tiền mặt + Chuyển khoản + Thẻ).
     - Hoàn trả: $\sum \text{refundAmount}$.
-    - Doanh thu thực thu cuối ngày: $\text{NetRevenue} - \text{RefundAmount}$.
+    - Thực thu sau hoàn trả: $\text{NetRevenue} - \text{RefundAmount}$.
     - Số hóa đơn hoàn tất, Số lượt khách, Giá trị TB/đơn.
     - Số hóa đơn đã hủy (`cancelledBillsCount`) và giá trị đơn hủy (`cancelledBillsAmount` $= \sum_{b \in \text{CANCELLED}} b.\text{subTotal}$) — hiển thị riêng, **không** cộng doanh thu.
     - **Số món xóa** (`deletedItemsCount`) $= \sum_{b \in \text{PAID} \cup \text{CANCELLED}} \sum_{d \in b.\text{deletedItems}} d.\text{quantity}$ (tổng số PHẦN).
@@ -508,12 +518,12 @@ Bộ dữ liệu `docs/report_golden.json` bao gồm 20 hóa đơn thực tế t
 | **Giảm giá hóa đơn (Bill Discounts)**| **30.000 đ** | BILL_005 giảm 20k, BILL_012 giảm 10k |
 | **Giảm giá tích điểm (Points)** | **10.000 đ** | BILL_007 đổi 100 điểm giảm 10k |
 | **Tổng tiền giảm giá (Total Discounts)**| **45.000 đ** | $5.000 + 30.000 + 10.000 = 45.000$ đ |
-| **Doanh thu sau giảm giá (After Discount)**| **1.122.000 đ** | $1.167.000 - 45.000 = 1.122.000$ đ |
+| **Doanh thu thuần (Net sale)**| **1.122.000 đ** | $1.167.000 - 45.000 = 1.122.000$ đ |
 | **Tổng tiền thuế VAT (8%)** | **82.560 đ** | Tính trên AfterDiscount của từng đơn |
-| **Doanh thu thuần (Net Revenue)** | **1.204.560 đ** | $1.122.000 + 82.560 = 1.204.560$ đ |
+| **Thực thu (Final amount)** | **1.204.560 đ** | $1.122.000 + 82.560 = 1.204.560$ đ |
 | **Tiền hoàn trả khách (Refund)** | **47.000 đ** | Đơn BILL_019 hoàn lại tiền mặt |
-| **Doanh thu thuần sau hoàn trả** | **1.157.560 đ** | $1.204.560 - 47.000 = 1.157.560$ đ |
-| **Giá trị trung bình / đơn** | **70.856 đ** | $\text{round}(1.204.560 / 17)$ |
+| **Thực thu sau hoàn trả** | **1.157.560 đ** | $1.204.560 - 47.000 = 1.157.560$ đ |
+| **Thực thu trung bình / đơn** | **70.856 đ** | $\text{round}(1.204.560 / 17)$ |
 | **Tổng giá vốn hàng bán (COGS)** | **426.000 đ** | Tính từ `costPrice` món + topping |
 | **Lợi nhuận gộp (Gross Profit)** | **696.000 đ** | $1.122.000 - 426.000 = 696.000$ đ |
 | **Tỷ suất lợi nhuận gộp (%)** | **62.03%** | $(696.000 / 1.122.000) \times 100\%$ |

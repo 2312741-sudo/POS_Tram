@@ -63,7 +63,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   int get _todayRevenue => _todayPaidBills.fold(0, (s, o) => s + o.finalAmount);
-  int get _todayDiscounts => _todayPaidBills.fold(0, (s, o) => s + o.totalDiscount);
+  int get _todayDiscounts => _todayPaidBills.fold(0, (s, o) => s + o.reportTotalDiscount);
   int get _occupiedTables => _tables.where((t) => t.inUse).length;
 
   Map<String, int> get _topProducts {

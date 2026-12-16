@@ -197,7 +197,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           final paidBills = filtered.where((b) => b.status == 'PAID').toList();
           final cancelledBills = filtered.where((b) => b.status == 'CANCELLED').toList();
           final totalRevenue = paidBills.fold<int>(0, (s, b) => s + b.finalAmount);
-          final totalDiscounts = paidBills.fold<int>(0, (s, b) => s + b.totalDiscount);
+          final totalDiscounts = paidBills.fold<int>(0, (s, b) => s + b.reportTotalDiscount);
 
           return Column(
             children: [

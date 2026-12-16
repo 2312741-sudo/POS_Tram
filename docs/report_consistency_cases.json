@@ -1,0 +1,291 @@
+{
+  "description": "Ca khó dùng chung cho test đối chiếu chéo web (report-consistency.test.ts) & app (report_consistency_test.dart): ghép với bills của report_golden.json + 1 bill trùng id (bills[1])",
+  "extraBills": [
+    {
+      "id": "X_MIX",
+      "billCode": "HD-X-MIX",
+      "status": "PAID",
+      "zone": "Tầng 2",
+      "tableName": "Bàn 21",
+      "createdAt": 1791090000000,
+      "closedAt": 1791090060000,
+      "staffUsername": "thungan1",
+      "staffFullName": "Nguyễn Thu Ngân",
+      "paymentMethod": "SPLIT",
+      "paymentSplits": [
+        {
+          "method": "CASH",
+          "amount": 40000
+        },
+        {
+          "method": "TRANSFER_QR",
+          "amount": 77899
+        }
+      ],
+      "items": [
+        {
+          "category": "Trà Trái Cây",
+          "unit": "Ly",
+          "sizeExtraPrice": 0,
+          "selectedToppings": [
+            "Kem Cheese"
+          ],
+          "toppingPrice": 7000,
+          "discountAmount": 3000,
+          "orderedBy": "phucvu1",
+          "orderedByName": "Lê Văn Phục",
+          "productId": 1,
+          "name": "Trà chanh giã tay",
+          "price": 25000,
+          "quantity": 2,
+          "unitPrice": 32000,
+          "lineGrossAmount": 64000
+        },
+        {
+          "category": "Cà Phê",
+          "unit": "Ly",
+          "sizeExtraPrice": 0,
+          "selectedToppings": [],
+          "toppingPrice": 0,
+          "discountAmount": 0,
+          "orderedBy": "phucvu1",
+          "orderedByName": "Lê Văn Phục",
+          "productId": 3,
+          "name": "Bạc xỉu",
+          "price": 23333,
+          "quantity": 3,
+          "unitPrice": 23333,
+          "lineGrossAmount": 69999
+        }
+      ],
+      "subTotal": 133999,
+      "itemDiscounts": 3000,
+      "discounts": [
+        {
+          "promoId": "P10",
+          "promoCode": "GIAM10",
+          "amount": 13100,
+          "description": "Giảm 10% đơn"
+        }
+      ],
+      "billDiscounts": 13100,
+      "pointsUsed": 0,
+      "pointsDiscount": 0,
+      "totalDiscount": 16100,
+      "vatAmount": 0,
+      "finalAmount": 117899
+    },
+    {
+      "id": "X_POINTS",
+      "billCode": "HD-X-PTS",
+      "status": "PAID",
+      "zone": "Tầng 1",
+      "tableName": "Bàn 02",
+      "createdAt": 1791093600000,
+      "closedAt": 1791093700000,
+      "staffUsername": "thungan1",
+      "staffFullName": "Nguyễn Thu Ngân",
+      "paymentMethod": "CARD",
+      "customerId": "C1",
+      "items": [
+        {
+          "category": "Trà Trái Cây",
+          "unit": "Ly",
+          "sizeExtraPrice": 0,
+          "selectedToppings": [],
+          "toppingPrice": 0,
+          "discountAmount": 0,
+          "orderedBy": "phucvu1",
+          "orderedByName": "Lê Văn Phục",
+          "productId": 2,
+          "name": "Trà đào cam sả",
+          "price": 38000,
+          "quantity": 3,
+          "unitPrice": 38000,
+          "lineGrossAmount": 114000
+        },
+        {
+          "category": "Đồ Ăn Vặt",
+          "unit": "Đĩa",
+          "sizeExtraPrice": 0,
+          "selectedToppings": [],
+          "toppingPrice": 0,
+          "discountAmount": 0,
+          "orderedBy": "phucvu1",
+          "orderedByName": "Lê Văn Phục",
+          "productId": 4,
+          "name": "Hướng dương nguyên vị",
+          "price": 15000,
+          "quantity": 1,
+          "unitPrice": 15000,
+          "lineGrossAmount": 15000
+        }
+      ],
+      "subTotal": 129000,
+      "itemDiscounts": 0,
+      "discounts": [
+        {
+          "promoId": "B2G1",
+          "campaignType": "BUY_X_GET_Y",
+          "amount": 38000,
+          "description": "Mua 2 tặng 1"
+        },
+        {
+          "promoId": "V5",
+          "voucherCode": "VC5K",
+          "amount": 5000,
+          "description": "Voucher 5K"
+        }
+      ],
+      "billDiscounts": 43000,
+      "pointsUsed": 20,
+      "pointsDiscount": 20000,
+      "totalDiscount": 63000,
+      "vatAmount": 5280,
+      "finalAmount": 71280
+    },
+    {
+      "id": "X_LEGACY",
+      "status": "PAID",
+      "zone": "Tầng 1",
+      "tableName": "Bàn 03",
+      "createdAt": 1791097200000,
+      "staffUsername": "thungan2",
+      "staffFullName": "Trần Thu",
+      "paymentMethod": "TRANSFER",
+      "items": [
+        {
+          "category": "Cà Phê",
+          "unit": "Ly",
+          "sizeExtraPrice": 0,
+          "selectedToppings": [],
+          "toppingPrice": 0,
+          "discountAmount": 4000,
+          "orderedBy": "phucvu1",
+          "orderedByName": "Lê Văn Phục",
+          "productId": 5,
+          "name": "Cà phê sữa đá",
+          "price": 22000,
+          "quantity": 2
+        },
+        {
+          "category": "Đồ Ăn Vặt",
+          "unit": "Đĩa",
+          "sizeExtraPrice": 0,
+          "selectedToppings": [],
+          "toppingPrice": 0,
+          "discountAmount": 0,
+          "orderedBy": "phucvu1",
+          "orderedByName": "Lê Văn Phục",
+          "productId": 6,
+          "name": "Khô bò lá chanh",
+          "price": 45000,
+          "quantity": 1
+        }
+      ],
+      "discounts": [
+        {
+          "promoId": "TT",
+          "amount": 7000
+        }
+      ],
+      "pointsDiscount": 2000,
+      "finalAmount": 76000
+    },
+    {
+      "id": "X_SPLIT_OLD",
+      "status": "OPEN",
+      "tableName": "Bàn 05 (Tách)",
+      "parentBillId": "P1",
+      "zone": "Tầng 1",
+      "createdAt": 1791099000000,
+      "staffUsername": "thungan1",
+      "staffFullName": "Nguyễn Thu Ngân",
+      "paymentMethod": "CASH",
+      "items": [
+        {
+          "category": "Trà Trái Cây",
+          "unit": "Ly",
+          "sizeExtraPrice": 0,
+          "selectedToppings": [],
+          "toppingPrice": 0,
+          "discountAmount": 0,
+          "orderedBy": "phucvu1",
+          "orderedByName": "Lê Văn Phục",
+          "productId": 1,
+          "name": "Trà chanh giã tay",
+          "price": 25000,
+          "quantity": 1,
+          "unitPrice": 25000,
+          "lineGrossAmount": 25000
+        }
+      ],
+      "subTotal": 25000,
+      "totalDiscount": 0,
+      "vatAmount": 0,
+      "finalAmount": 25000
+    },
+    {
+      "id": "BILL_CANCELLED_X1",
+      "status": "CANCELLED",
+      "tableName": "Bàn 07",
+      "createdAt": 1791100000000,
+      "cancelledAt": 1791100100000,
+      "items": [
+        {
+          "category": "Cà Phê",
+          "unit": "Ly",
+          "sizeExtraPrice": 0,
+          "selectedToppings": [],
+          "toppingPrice": 0,
+          "discountAmount": 0,
+          "orderedBy": "phucvu1",
+          "orderedByName": "Lê Văn Phục",
+          "productId": 3,
+          "name": "Bạc xỉu",
+          "price": 25000,
+          "quantity": 2,
+          "lineGrossAmount": 50000
+        }
+      ],
+      "subTotal": 50000,
+      "finalAmount": 0
+    }
+  ],
+  "expected": {
+    "overview": {
+      "paidBillsCount": 21,
+      "grossRevenue": 1543999,
+      "itemDiscounts": 50000,
+      "billDiscounts": 55100,
+      "pointsDiscounts": 32000,
+      "totalDiscount": 137100,
+      "afterDiscount": 1406899,
+      "vatTotal": 87840,
+      "netRevenue": 1494739
+    },
+    "paymentMethods": {
+      "CASH": {
+        "billCount": 10,
+        "grossRevenue": 632462,
+        "totalDiscount": 15462,
+        "vatAmount": 36960,
+        "finalAmount": 653960
+      },
+      "TRANSFER_QR": {
+        "billCount": 9,
+        "grossRevenue": 622537,
+        "totalDiscount": 38638,
+        "vatAmount": 34400,
+        "finalAmount": 618299
+      },
+      "CARD": {
+        "billCount": 3,
+        "grossRevenue": 289000,
+        "totalDiscount": 83000,
+        "vatAmount": 16480,
+        "finalAmount": 222480
+      }
+    }
+  }
+}

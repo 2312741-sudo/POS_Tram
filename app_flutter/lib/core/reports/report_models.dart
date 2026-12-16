@@ -277,6 +277,9 @@ class PeriodRevenueItem {
   final int billCount;
   final int grossRevenue;
   final int totalDiscount;
+  /// Thuế VAT của kỳ
+  final int vatAmount;
+  /// Thực thu (Doanh thu thuần + VAT)
   final int netRevenue;
   final int cashRevenue;
   final int transferRevenue;
@@ -288,6 +291,7 @@ class PeriodRevenueItem {
     required this.billCount,
     required this.grossRevenue,
     required this.totalDiscount,
+    this.vatAmount = 0,
     required this.netRevenue,
     required this.cashRevenue,
     required this.transferRevenue,

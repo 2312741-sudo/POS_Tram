@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tram_flutter/core/reports/bill_report_rows.dart';
+import 'package:tram_flutter/core/reports/report_hub_tables.dart';
 import 'package:tram_flutter/core/reports/report_calculator.dart';
 import 'package:tram_flutter/core/reports/topping_split.dart';
 import 'package:tram_flutter/data/models/bill_model.dart';
@@ -52,13 +53,13 @@ void main() {
     expect(staff.orderStaff.fold<int>(0, (s, x) => s + x.netRevenue), 110000);
   });
 
-  test('Chi tiết món theo HĐ có cột giảm giá đơn chia về món', () {
+  test('Chi tiết món theo HĐ: giảm giá (món + đơn) gồm giảm giá đơn chia về món', () {
     final rows = BillReportRows.itemRows(_bills.first);
     expect(BillReportRows.itemHeaders.length, rows.first.length);
-    final iOrder = BillReportRows.itemHeaders.indexOf('Giảm giá đơn chia về món');
+    final iDisc = BillReportRows.itemHeaders.indexOf('Giảm giá (món + đơn)');
     final iNet = BillReportRows.itemHeaders.indexOf('Thành tiền');
-    expect(rows.map((r) => r[iOrder]).toList(), [2000, 3000]);
-    expect(rows.map((r) => r[iNet]).toList(), [18000, 27000]);
+    expect(rows.map((r) => HubTable.valueOf(r[iDisc])).toList(), [2000, 3000]);
+    expect(rows.map((r) => HubTable.valueOf(r[iNet])).toList(), [18000, 27000]);
   });
 
   test('allocateOrderDiscount: không có giảm đơn thì 0, không vượt tiền món', () {

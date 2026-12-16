@@ -272,7 +272,7 @@ class _OverviewTabState extends State<OverviewTab> {
       if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
         todayPaid.add(b);
         todayRev += b.finalAmount;
-        todayDisc += b.totalDiscount;
+        todayDisc += b.reportTotalDiscount;
         for (final item in b.items) {
           // Topping đếm riêng, không gộp vào món gốc
           for (final part in splitLineParts(item, mainKey: item.name, mainUnitCost: 0)) {

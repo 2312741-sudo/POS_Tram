@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tram_flutter/core/domain/deleted_items.dart';
 import 'package:tram_flutter/core/reports/bill_report_rows.dart';
+import 'package:tram_flutter/core/reports/vnd_cell.dart';
 import 'package:tram_flutter/core/reports/report_calculator.dart';
 import 'package:tram_flutter/data/models/app_models.dart';
 
@@ -165,8 +166,9 @@ void main() {
       expect(b.itemDiscountTotal, 6000);
       expect(b.orderLevelDiscount, 10000);
       final row = BillReportRows.summaryRow(b);
-      expect(row[BillReportRows.summaryHeaders.indexOf('Giảm giá món')], 6000);
-      expect(row[BillReportRows.summaryHeaders.indexOf('Giảm giá đơn')], 10000);
+      expect(row[BillReportRows.summaryHeaders.indexOf('Giảm giá món')], const Vnd(6000));
+      expect(row[BillReportRows.summaryHeaders.indexOf('Giảm giá đơn / voucher / điểm')], const Vnd(10000));
+      expect(row[BillReportRows.summaryHeaders.indexOf('Doanh thu thuần')], const Vnd(44000));
       expect(BillReportRows.statusLabel('PAID'), 'Hoàn thành');
       expect(BillReportRows.statusLabel('CANCELLED'), 'Đã hủy');
     });

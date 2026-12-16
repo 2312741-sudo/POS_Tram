@@ -326,31 +326,14 @@ class ReportCalculator {
     final totalGuests = paidBills.fold<int>(0, (sum, b) => sum + getGuestCount(b));
     final grossRevenue = paidBills.fold<int>(0, (sum, b) => sum + b.subTotal);
 
-    // Giảm giá món = giảm tay trên dòng + khuyến mãi theo món (combo, tặng / giảm món, đồng giá)
-    final itemDiscounts = paidBills.fold<int>(
-      0,
-      (sum, b) =>
-          sum +
-          b.items.fold<int>(0, (iSum, it) => iSum + it.lineDiscountTotal) +
-          b.promoItemDiscount,
-    );
-
-    // Giảm giá đơn = các khuyến mãi / voucher còn lại (giảm % / tiền cả hóa đơn, giảm thủ công cả đơn)
-    final billDiscounts = paidBills.fold<int>(
-      0,
-      (sum, b) =>
-          sum +
-          b.discounts.fold<int>(0, (dSum, d) => dSum + d.amount) -
-          b.promoItemDiscount,
-    );
-
-    final pointsDiscounts = paidBills.fold<int>(
-      0,
-      (sum, b) => sum + b.pointsDiscount,
-    );
-
-    final totalDiscount = itemDiscounts + billDiscounts + pointsDiscounts;
-    final afterDiscount = grossRevenue - totalDiscount;
+    // Tổng giảm giá = reportTotalDiscount của từng hóa đơn (cùng số với báo cáo hàng hóa / nhóm / Excel).
+    // Tách thành: giảm giá món (giảm tay + KM theo món) + giảm giá đơn / voucher + đổi điểm — luôn cộng lại = tổng.
+    final totalDiscount = paidBills.fold<int>(0, (sum, b) => sum + b.reportTotalDiscount);
+    final itemDiscounts = paidBills.fold<int>(0, (sum, b) => sum + b.reportItemDiscount);
+    final pointsDiscounts = paidBills.fold<int>(0, (sum, b) => sum + b.reportPointsDiscount);
+    final billDiscounts = totalDiscount - itemDiscounts - pointsDiscounts;
+    // Doanh thu thuần (Net sale) = Tổng doanh thu − Tổng giảm giá
+    final afterDiscount = paidBills.fold<int>(0, (sum, b) => sum + b.reportNetSale);
     final vatTotal = paidBills.fold<int>(0, (sum, b) => sum + b.vatAmount);
     final netRevenue = paidBills.fold<int>(0, (sum, b) => sum + b.finalAmount);
 
@@ -417,37 +400,52 @@ class ReportCalculator {
     List<BillModel> rawBills,
   ) {
     final bills = deduplicateBills(rawBills).where((b) => b.status == 'PAID');
-    final Map<String, List<BillModel>> grouped = {
-      'CASH': [],
-      'TRANSFER_QR': [],
-      'CARD': [],
+    final acc = <String, List<int>>{
+      'CASH': [0, 0, 0, 0, 0],
+      'TRANSFER_QR': [0, 0, 0, 0, 0],
+      'CARD': [0, 0, 0, 0, 0],
     };
 
     for (final b in bills) {
-      final method = b.paymentMethod.toUpperCase();
-      if (method.contains('CASH') || method.contains('TIỀN MẶT')) {
-        grouped['CASH']!.add(b);
-      } else if (method.contains('TRANSFER') || method.contains('QR') || method.contains('CHUYỂN KHOẢN')) {
-        grouped['TRANSFER_QR']!.add(b);
-      } else if (method.contains('CARD') || method.contains('THẺ')) {
-        grouped['CARD']!.add(b);
-      } else {
-        grouped.putIfAbsent(b.paymentMethod, () => []).add(b);
+      final gross = b.subTotal;
+      final disc = b.reportTotalDiscount;
+      final vat = b.vatAmount;
+      final finalA = b.finalAmount;
+      final portions = b.paymentPortions;
+      final parts = portions.keys.where((k) => portions[k]! > 0).toList();
+      if (parts.isEmpty) parts.add(BillModel.paymentBucket(b.paymentMethod));
+      // Hóa đơn hỗn hợp (TM + QR): tiền hàng / giảm giá / VAT chia theo tỷ lệ tiền thu của từng phương thức;
+      // phần làm tròn dồn vào phương thức cuối → tổng các phương thức = đúng số của hóa đơn (khớp web)
+      var accG = 0, accD = 0, accV = 0;
+      for (var i = 0; i < parts.length; i++) {
+        final pm = parts[i];
+        final last = i == parts.length - 1;
+        final share = parts.length == 1 ? 1.0 : (finalA > 0 ? portions[pm]! / finalA : 1 / parts.length);
+        final g = last ? gross - accG : (gross * share).round();
+        final d = last ? disc - accD : (disc * share).round();
+        final v = last ? vat - accV : (vat * share).round();
+        accG += g;
+        accD += d;
+        accV += v;
+        final a = acc.putIfAbsent(pm, () => [0, 0, 0, 0, 0]);
+        a[0] += 1;
+        a[1] += g;
+        a[2] += d;
+        a[3] += v;
+        a[4] += parts.length == 1 ? finalA : portions[pm]!;
       }
     }
 
-    final Map<String, PaymentMethodSummary> result = {};
-    for (final entry in grouped.entries) {
-      final list = entry.value;
-      result[entry.key] = PaymentMethodSummary(
-        billCount: list.length,
-        grossRevenue: list.fold<int>(0, (sum, b) => sum + b.subTotal),
-        totalDiscount: list.fold<int>(0, (sum, b) => sum + b.totalDiscount),
-        vatAmount: list.fold<int>(0, (sum, b) => sum + b.vatAmount),
-        finalAmount: list.fold<int>(0, (sum, b) => sum + b.finalAmount),
-      );
-    }
-    return result;
+    return {
+      for (final e in acc.entries)
+        e.key: PaymentMethodSummary(
+          billCount: e.value[0],
+          grossRevenue: e.value[1],
+          totalDiscount: e.value[2],
+          vatAmount: e.value[3],
+          finalAmount: e.value[4],
+        ),
+    };
   }
 
   /// BÁO CÁO 3: BÁO CÁO THEO KHUNG GIỜ (HOURLY HEATMAP)
@@ -472,7 +470,7 @@ class ReportCalculator {
         hourLabel: '$hStr:00 - $hStr:59',
         billCount: bList.length,
         grossRevenue: bList.fold<int>(0, (sum, b) => sum + b.subTotal),
-        totalDiscount: bList.fold<int>(0, (sum, b) => sum + b.totalDiscount),
+        totalDiscount: bList.fold<int>(0, (sum, b) => sum + b.reportTotalDiscount),
         vatAmount: bList.fold<int>(0, (sum, b) => sum + b.vatAmount),
         netRevenue: bList.fold<int>(0, (sum, b) => sum + b.finalAmount),
       ));
@@ -534,7 +532,8 @@ class ReportCalculator {
         periodKey: entry.key,
         billCount: list.length,
         grossRevenue: list.fold<int>(0, (sum, b) => sum + b.subTotal),
-        totalDiscount: list.fold<int>(0, (sum, b) => sum + b.totalDiscount),
+        totalDiscount: list.fold<int>(0, (sum, b) => sum + b.reportTotalDiscount),
+        vatAmount: list.fold<int>(0, (sum, b) => sum + b.vatAmount),
         netRevenue: netRev,
         cashRevenue: cash,
         transferRevenue: transfer,

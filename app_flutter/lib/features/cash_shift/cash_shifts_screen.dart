@@ -207,7 +207,7 @@ class _CashShiftsScreenState extends State<CashShiftsScreen> {
       final voucherD = b.discounts.fold(0, (s, d) => s + d.amount);
       final pUsed = b.pointsUsed;
       final pDisc = b.pointsDiscount;
-      final totD = b.totalDiscount;
+      final totD = b.reportTotalDiscount;
       final finalAmt = b.finalAmount;
 
       sumGross += b.subTotal;

@@ -39,58 +39,9 @@ const lookupTopping = (name: string) => {
   return t ? { name: t.name, costPrice: t.costPrice } : undefined;
 };
 
-const T0 = 1791090000000; // 04/10/2026 (giờ VN)
-const line = (o: Record<string, unknown>) => ({ category: "Trà Trái Cây", unit: "Ly", sizeExtraPrice: 0, selectedToppings: [], toppingPrice: 0, discountAmount: 0, orderedBy: "phucvu1", orderedByName: "Lê Văn Phục", ...o });
-
-const extra: HistoryOrder[] = [
-  // Giảm tay trên món + giảm 10% đơn, trả hỗn hợp TM + QR, có topping
-  {
-    id: "X_MIX", billCode: "HD-X-MIX", status: "PAID", zone: "Tầng 2", tableName: "Bàn 21", createdAt: T0, closedAt: T0 + 60_000,
-    staffUsername: "thungan1", staffFullName: "Nguyễn Thu Ngân", paymentMethod: "SPLIT",
-    paymentSplits: [{ method: "CASH", amount: 40000 }, { method: "TRANSFER_QR", amount: 77_899 }],
-    items: [
-      line({ productId: 1, name: "Trà chanh giã tay", price: 25000, quantity: 2, selectedToppings: ["Kem Cheese"], toppingPrice: 7000, unitPrice: 32000, lineGrossAmount: 64000, discountAmount: 3000 }),
-      line({ productId: 3, name: "Bạc xỉu", category: "Cà Phê", price: 23333, quantity: 3, unitPrice: 23333, lineGrossAmount: 69999 }),
-    ],
-    subTotal: 133999, itemDiscounts: 3000, discounts: [{ promoId: "P10", promoCode: "GIAM10", amount: 13100, description: "Giảm 10% đơn" }],
-    billDiscounts: 13100, pointsUsed: 0, pointsDiscount: 0, totalDiscount: 16100, vatAmount: 0, finalAmount: 117899,
-  } as unknown as HistoryOrder,
-  // Đổi điểm + KM mua X tặng Y (giảm theo món) + voucher
-  {
-    id: "X_POINTS", billCode: "HD-X-PTS", status: "PAID", zone: "Tầng 1", tableName: "Bàn 02", createdAt: T0 + 3_600_000, closedAt: T0 + 3_700_000,
-    staffUsername: "thungan1", staffFullName: "Nguyễn Thu Ngân", paymentMethod: "CARD", customerId: "C1",
-    items: [
-      line({ productId: 2, name: "Trà đào cam sả", price: 38000, quantity: 3, unitPrice: 38000, lineGrossAmount: 114000 }),
-      line({ productId: 4, name: "Hướng dương nguyên vị", category: "Đồ Ăn Vặt", unit: "Đĩa", price: 15000, quantity: 1, unitPrice: 15000, lineGrossAmount: 15000 }),
-    ],
-    subTotal: 129000, itemDiscounts: 0,
-    discounts: [{ promoId: "B2G1", campaignType: "BUY_X_GET_Y", amount: 38000, description: "Mua 2 tặng 1" }, { promoId: "V5", voucherCode: "VC5K", amount: 5000, description: "Voucher 5K" }],
-    billDiscounts: 43000, pointsUsed: 20, pointsDiscount: 20000, totalDiscount: 63000, vatAmount: 5280, finalAmount: 71280,
-  } as unknown as HistoryOrder,
-  // Hóa đơn cũ: thiếu subTotal, totalDiscount — chỉ có giảm trên dòng + discounts + điểm
-  {
-    id: "X_LEGACY", status: "PAID", zone: "Tầng 1", tableName: "Bàn 03", createdAt: T0 + 7_200_000,
-    staffUsername: "thungan2", staffFullName: "Trần Thu", paymentMethod: "TRANSFER",
-    items: [
-      line({ productId: 5, name: "Cà phê sữa đá", category: "Cà Phê", price: 22000, quantity: 2, discountAmount: 4000 }),
-      line({ productId: 6, name: "Khô bò lá chanh", category: "Đồ Ăn Vặt", unit: "Đĩa", price: 45000, quantity: 1 }),
-    ],
-    discounts: [{ promoId: "TT", amount: 7000 }], pointsDiscount: 2000, finalAmount: 76000,
-  } as unknown as HistoryOrder,
-  // Hóa đơn tách cũ bị lưu OPEN → vẫn là doanh thu
-  {
-    id: "X_SPLIT_OLD", status: "OPEN", tableName: "Bàn 05 (Tách)", parentBillId: "P1", zone: "Tầng 1", createdAt: T0 + 9_000_000,
-    staffUsername: "thungan1", staffFullName: "Nguyễn Thu Ngân", paymentMethod: "CASH",
-    items: [line({ productId: 1, name: "Trà chanh giã tay", price: 25000, quantity: 1, unitPrice: 25000, lineGrossAmount: 25000 })],
-    subTotal: 25000, totalDiscount: 0, vatAmount: 0, finalAmount: 25000,
-  } as unknown as HistoryOrder,
-  // Đơn hủy chưa thanh toán (không tính doanh thu, không tính "đơn hủy" thất thoát)
-  {
-    id: "BILL_CANCELLED_X1", status: "CANCELLED", tableName: "Bàn 07", createdAt: T0 + 10_000_000, cancelledAt: T0 + 10_100_000,
-    items: [line({ productId: 3, name: "Bạc xỉu", category: "Cà Phê", price: 25000, quantity: 2, lineGrossAmount: 50000 })],
-    subTotal: 50000, finalAmount: 0,
-  } as unknown as HistoryOrder,
-];
+// Các ca khó dùng chung với test của app (app_flutter/test/report_consistency_test.dart)
+const cases = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/report_consistency_cases.json"), "utf-8"));
+const extra: HistoryOrder[] = cases.extraBills;
 // Bill trùng id (đồng bộ 2 nguồn) — chỉ được tính 1 lần
 const bills: HistoryOrder[] = [...g.bills, ...extra, { ...g.bills[1] }];
 
@@ -101,6 +52,14 @@ const o = calculateOverviewReport(bills);
 const NET = o.afterDiscount;
 
 describe("Đối chiếu chéo các báo cáo (cùng một bộ hóa đơn)", () => {
+  it("Khớp số liệu chuẩn dùng chung với app", () => {
+    for (const [k, v] of Object.entries(cases.expected.overview)) expect((o as unknown as Record<string, number>)[k], k).toBe(v);
+    const pay = calculatePaymentMethodsReport(bills);
+    for (const [m, exp] of Object.entries(cases.expected.paymentMethods as Record<string, Record<string, number>>)) {
+      for (const [k, v] of Object.entries(exp)) expect((pay[m] as unknown as Record<string, number>)[k], `${m}.${k}`).toBe(v);
+    }
+  });
+
   it("Tổng quan: các thành phần cộng lại đúng", () => {
     expect(o.grossRevenue).toBe(sum(paid, billSubTotal));
     expect(o.totalDiscount).toBe(sum(paid, billTotalDiscount));

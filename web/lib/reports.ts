@@ -704,10 +704,13 @@ export function isRevenueBill(bill: HistoryOrder): boolean {
 
 /** Tạm tính (tổng doanh thu) của hóa đơn */
 export function billSubTotal(bill: HistoryOrder): number {
-  if (bill.subTotal != null) return Number(bill.subTotal) || 0;
+  // Khớp BillModel.subTotal (app): subTotal > 0 → dùng; thiếu → cộng tiền gốc các món; không có món → totalAmount
+  const stored = Number(bill.subTotal) || 0;
+  if (stored > 0) return stored;
   const items = extractBillItems(bill);
-  if (items.length > 0) return items.reduce((s, it) => s + rawLineGross(it as unknown as RawOrderLine), 0);
-  return Number(bill.totalAmount || 0);
+  const itemsGross = items.reduce((s, it) => s + rawLineGross(it as unknown as RawOrderLine), 0);
+  if (itemsGross > 0) return itemsGross;
+  return bill.subTotal != null ? stored : Number(bill.totalAmount || 0);
 }
 
 /** Chương trình KM tính trên TỪNG MÓN (combo / mua X tặng Y, tặng-giảm món theo giá trị đơn, đồng giá) */
@@ -744,8 +747,9 @@ export function billItemDiscount(bill: HistoryOrder): number {
  * + giảm giá đơn (billDiscounts / discounts) + đổi điểm. MỌI báo cáo dùng chung hàm này để các con số khớp nhau.
  */
 export function billTotalDiscount(bill: HistoryOrder): number {
-  const v = bill.totalDiscount != null ? bill.totalDiscount : bill.discountAmount;
-  if (v != null) return Math.max(0, Number(v) || 0);
+  // Khớp BillModel.reportTotalDiscount (app): totalDiscount > 0 → dùng; không thì cộng từ các thành phần
+  const v = Number(bill.totalDiscount != null ? bill.totalDiscount : bill.discountAmount) || 0;
+  if (v > 0) return v;
   const order = bill.billDiscounts != null
     ? Number(bill.billDiscounts) || 0
     : Array.isArray(bill.discounts) ? bill.discounts.reduce((s, d) => s + (Number(d.amount || 0) || 0), 0) : 0;

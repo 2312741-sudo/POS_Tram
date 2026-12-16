@@ -6,11 +6,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:google_fonts/google_fonts.dart';
-import '../../core/reports/bill_report_rows.dart';
 import '../../core/reports/report_calculator.dart';
 import '../../core/reports/promo_attribution.dart';
 import '../../core/reports/report_date_utils.dart';
 import '../../core/reports/report_export_service.dart';
+import '../../core/reports/report_hub_tables.dart';
 import '../../core/reports/report_models.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -598,9 +598,10 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
     final sm = ScaffoldMessenger.of(context);
     try {
       final store = _currentStoreInfo;
-      final headers = _getReportHeaders(_selectedKind);
-      final rows = _getReportRows(_selectedKind, _currentBills);
-      final totalRow = _getReportTotalRow(_selectedKind, _currentBills);
+      final table = _hubTable(_selectedKind, _currentBills);
+      final headers = table.headers;
+      final rows = table.rows;
+      final totalRow = table.total;
 
       final path = await ReportExportService.exportToExcel(
         reportCode: _selectedKind.code,
@@ -636,9 +637,10 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
     final sm = ScaffoldMessenger.of(context);
     try {
       final store = _currentStoreInfo;
-      final headers = _getReportHeaders(_selectedKind);
-      final rows = _getReportRows(_selectedKind, _currentBills);
-      final totalRow = _getReportTotalRow(_selectedKind, _currentBills);
+      final table = _hubTable(_selectedKind, _currentBills);
+      final headers = table.headers;
+      final rows = table.rows;
+      final totalRow = table.total;
 
       final path = await ReportExportService.exportToPdf(
         reportCode: _selectedKind.code,
@@ -669,279 +671,19 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
     }
   }
 
-  List<String> _getReportHeaders(ReportKind kind) {
-    switch (kind) {
-      case ReportKind.overview:
-        return ['Chỉ số tài chính', 'Giá trị', 'Đơn vị tính'];
-      case ReportKind.periodRevenue:
-        return ['Thời gian', 'Số hóa đơn', 'Tổng doanh thu', 'Giảm giá', 'Doanh thu thuần', 'Tiền mặt', 'Chuyển khoản', 'Thẻ / Ví', 'Tỷ trọng'];
-      case ReportKind.category:
-        return ['Nhóm hàng', 'Số lượng bán', 'Tổng doanh thu', 'Giảm giá (món + đơn)', 'Doanh thu thuần', 'Giá vốn (COGS)', 'Lợi nhuận gộp', 'Tỷ suất LN'];
-      case ReportKind.product:
-        return ['Mã món', 'Tên món', 'Nhóm', 'ĐVT', 'Đơn giá', 'Số lượng', 'Tổng doanh thu', 'Giảm giá (món + đơn)', 'Doanh thu thuần', 'Giá vốn', 'Lợi nhuận gộp', 'Tỷ suất LN'];
-      case ReportKind.staff:
-        return ['Nhân viên', 'Tài khoản', 'Số món / Đơn', 'Doanh thu nhận order', 'Doanh thu chốt thu ngân'];
-      case ReportKind.hourly:
-        return ['Khung giờ', 'Số đơn', 'Tổng doanh thu', 'Tổng giảm giá', 'Tiền thuế VAT', 'Doanh thu thuần'];
-      case ReportKind.paymentMethods:
-        return ['Hình thức thanh toán', 'Số giao dịch', 'Tổng doanh thu', 'Giảm giá', 'Tiền VAT', 'Thực thu'];
-      case ReportKind.promotions:
-        return ['Mã CT / Voucher', 'Tên chương trình', 'Loại hình', 'Lượt áp dụng', 'Số combo', 'Chi phí giảm giá'];
-      case ReportKind.campaigns:
-        return ['Tên chương trình', 'Mã CT', 'Loại', 'Số hóa đơn', 'Số combo', 'Tổng giảm giá', 'Doanh thu HĐ', 'Lượt dùng voucher', 'Điểm đã đổi'];
-      case ReportKind.bills:
-        return BillReportRows.summaryHeaders;
-      case ReportKind.billItems:
-        return BillReportRows.itemHeaders;
-      case ReportKind.deletedItems:
-        return BillReportRows.deletedHeaders;
-      case ReportKind.cancellations:
-        return ['Thời điểm hủy', 'Mã hóa đơn', 'Bàn / Khu vực', 'Nhân viên', 'Lý do hủy', 'Chi tiết món', 'Giá trị thất thoát'];
-      case ReportKind.cashShifts:
-        return ['Mã ca', 'Tên ca', 'Thu ngân', 'Đầu ca', 'Bán tiền mặt', 'Nộp thêm', 'Chi vặt', 'Két kỳ vọng', 'Thực kiểm', 'Chênh lệch'];
-      case ReportKind.grossProfit:
-        return ['Mã món', 'Tên món', 'Số lượng', 'Đơn giá bán', 'Đơn giá vốn', 'Doanh thu thuần', 'Tổng giá vốn', 'Lợi nhuận gộp', 'Tỷ suất LN'];
-      case ReportKind.endOfDay:
-        return ['Chỉ tiêu cuối ngày', 'Giá trị', 'Ghi chú đối soát'];
-    }
-  }
-
-  List<List<dynamic>> _getReportRows(ReportKind kind, List<BillModel> bills) {
-    switch (kind) {
-      case ReportKind.overview:
-        final o = ReportCalculator.calculateOverviewReport(bills, productsMap: _productsMap);
-        return [
-          ['Doanh thu thuần (Net sale)', ReportExportService.formatCurrency(o.netRevenue), 'VND'],
-          ['Tổng doanh thu (Gross sale)', ReportExportService.formatCurrency(o.grossRevenue), 'VND'],
-          ['Tổng chiết khấu & Giảm giá', ReportExportService.formatCurrency(o.totalDiscount), 'VND'],
-          ['Tiền thuế GTGT (VAT)', ReportExportService.formatCurrency(o.vatTotal), 'VND'],
-          ['Tổng giá vốn hàng bán (COGS)', ReportExportService.formatCurrency(o.totalCostPrice), 'VND'],
-          ['Lợi nhuận gộp (Gross Profit)', ReportExportService.formatCurrency(o.grossProfit), 'VND'],
-          ['Tỷ suất lợi nhuận gộp', '${o.grossProfitMarginPercent}%', '%'],
-          ['Tổng số hóa đơn hoàn tất', o.paidBillsCount, 'Đơn'],
-          ['Giá trị trung bình / đơn', ReportExportService.formatCurrency(o.avgRevenuePerPaidBill), 'VND/đơn'],
-          ['Tổng số lượt khách phục vụ', o.totalGuests, 'Khách'],
-          ['Hóa đơn hủy & Thất thoát', '${o.cancelledBillsCount} đơn (${ReportExportService.formatCurrency(o.cancelledTotalValue)})', 'VND'],
-        ];
-
-      case ReportKind.periodRevenue:
-        final list = ReportCalculator.calculateRevenueByPeriod(bills, PeriodType.day);
-        return list.map((item) => [
-          item.periodKey,
-          item.billCount,
-          ReportExportService.formatCurrency(item.grossRevenue),
-          ReportExportService.formatCurrency(item.totalDiscount),
-          ReportExportService.formatCurrency(item.netRevenue),
-          ReportExportService.formatCurrency(item.cashRevenue),
-          ReportExportService.formatCurrency(item.transferRevenue),
-          ReportExportService.formatCurrency(item.cardRevenue),
-          '${item.percentage}%',
-        ]).toList();
-
-      case ReportKind.category:
-        final list = ReportCalculator.calculateCategoryReport(bills, productsMap: _productsMap);
-        return list.map((item) => [
-          item.category,
-          item.quantity,
-          ReportExportService.formatCurrency(item.grossRevenue),
-          ReportExportService.formatCurrency(item.totalDiscount),
-          ReportExportService.formatCurrency(item.netRevenue),
-          ReportExportService.formatCurrency(item.costPrice),
-          ReportExportService.formatCurrency(item.grossProfit),
-          '${item.grossProfitMarginPercent}%',
-        ]).toList();
-
-      case ReportKind.product:
-        var list = ReportCalculator.calculateProductReport(bills, productsMap: _productsMap);
-        if (_productSearchQuery.trim().isNotEmpty) {
-          final q = _productSearchQuery.trim().toLowerCase();
-          list = list.where((item) =>
-            item.productName.toLowerCase().contains(q) ||
-            item.productCode.toLowerCase().contains(q) ||
-            item.category.toLowerCase().contains(q),
-          ).toList();
-        }
-        if (_productSort == 'QTY_DESC') {
-          list.sort((a, b) => b.quantity.compareTo(a.quantity));
-        } else if (_productSort == 'NAME_ASC') {
-          list.sort((a, b) => a.productName.compareTo(b.productName));
-        } else {
-          list.sort((a, b) => b.netRevenue.compareTo(a.netRevenue));
-        }
-        return list.map((item) => [
-          item.productCode,
-          item.productName,
-          item.category,
-          item.unit,
-          ReportExportService.formatCurrency(item.basePrice),
-          item.quantity,
-          ReportExportService.formatCurrency(item.grossRevenue),
-          ReportExportService.formatCurrency(item.totalDiscount),
-          ReportExportService.formatCurrency(item.netRevenue),
-          ReportExportService.formatCurrency(item.costPrice),
-          ReportExportService.formatCurrency(item.grossProfit),
-          '${item.grossProfitMarginPercent}%',
-        ]).toList();
-
-      case ReportKind.staff:
-        final res = ReportCalculator.calculateStaffPerformance(bills);
-        final rows = <List<dynamic>>[];
-        for (final o in res.orderStaff) {
-          rows.add([o.staffFullName, o.staffUsername, '${o.itemsCount} món', ReportExportService.formatCurrency(o.netRevenue), '-']);
-        }
-        for (final c in res.cashierStaff) {
-          rows.add([c.staffFullName, c.staffUsername, '${c.billCount} đơn', '-', ReportExportService.formatCurrency(c.netRevenue)]);
-        }
-        return rows;
-
-      case ReportKind.hourly:
-        final list = ReportCalculator.calculateHourlyReport(bills);
-        return list.map((item) => [
-          item.hourLabel,
-          item.billCount,
-          ReportExportService.formatCurrency(item.grossRevenue),
-          ReportExportService.formatCurrency(item.totalDiscount),
-          ReportExportService.formatCurrency(item.vatAmount),
-          ReportExportService.formatCurrency(item.netRevenue),
-        ]).toList();
-
-      case ReportKind.paymentMethods:
-        final map = ReportCalculator.calculatePaymentMethodsReport(bills);
-        return map.entries.map((e) => [
-          e.key == 'CASH' ? 'Tiền mặt' : (e.key == 'TRANSFER_QR' ? 'Chuyển khoản QR' : 'Thẻ / Khác'),
-          e.value.billCount,
-          ReportExportService.formatCurrency(e.value.grossRevenue),
-          ReportExportService.formatCurrency(e.value.totalDiscount),
-          ReportExportService.formatCurrency(e.value.vatAmount),
-          ReportExportService.formatCurrency(e.value.finalAmount),
-        ]).toList();
-
-      case ReportKind.promotions:
-        final p = ReportCalculator.calculatePromotionsReport(bills);
-        final rows = <List<dynamic>>[];
-        for (final c in p.campaigns) {
-          rows.add([c.promoCode, c.name, 'Voucher Bill', c.usedCount, c.comboCount > 0 ? '${c.comboCount} combo' : '—', ReportExportService.formatCurrency(c.discountAmount)]);
-        }
-        if (p.pointsRedemption.usedCount > 0) {
-          rows.add(['KMT_POINTS', 'Đổi điểm thưởng', 'Tích điểm', p.pointsRedemption.usedCount, '—', ReportExportService.formatCurrency(p.pointsRedemption.discountAmount)]);
-        }
-        for (final it in p.itemDiscounts.details) {
-          rows.add(['ITEM_PROMO', it.productName, 'Giảm theo món', it.quantity, '—', ReportExportService.formatCurrency(it.discountAmount)]);
-        }
-        return rows;
-
-      case ReportKind.campaigns:
-        return ReportCalculator.calculateCampaignReport(bills).map((c) => [
-          c.name,
-          c.code,
-          c.type,
-          c.billCount,
-          c.comboCount > 0 ? '${c.comboCount} combo' : '—',
-          ReportExportService.formatCurrency(c.discountAmount),
-          ReportExportService.formatCurrency(c.revenue),
-          c.voucherCodesUsed,
-          c.pointsUsed,
-        ]).toList();
-
-      case ReportKind.bills:
-        return BillReportRows.filterByStatus(bills, _billStatusFilter).map(BillReportRows.summaryRow).toList();
-
-      case ReportKind.billItems:
-        return BillReportRows.filterByStatus(bills, _billStatusFilter).expand((b) => BillReportRows.itemRows(b, productsMap: _productsMap)).toList();
-
-      case ReportKind.deletedItems:
-        return BillReportRows.filterByStatus(bills, _billStatusFilter).expand((b) => BillReportRows.deletedRows(b, productsMap: _productsMap)).toList();
-
-      case ReportKind.cancellations:
-        final c = ReportCalculator.calculateCancellationReport(bills);
-        return c.bills.map((b) => [
-          ReportDateUtils.formatDisplayDateTime(ReportDateUtils.toUtc7(b.cancelledAt)),
-          b.billCode,
-          b.tableName,
-          b.staffFullName,
-          b.reason,
-          b.items.join(', '),
-          ReportExportService.formatCurrency(b.subTotal),
-        ]).toList();
-
-      case ReportKind.cashShifts:
-        final sList = ReportCalculator.calculateCashShiftReport(_currentShifts, bills);
-        return sList.map((s) => [
-          s.shiftCode,
-          s.shiftName,
-          s.staffFullName,
-          ReportExportService.formatCurrency(s.initialCash),
-          ReportExportService.formatCurrency(s.cashSales),
-          ReportExportService.formatCurrency(s.cashIn),
-          ReportExportService.formatCurrency(s.cashOut),
-          ReportExportService.formatCurrency(s.expectedCash),
-          ReportExportService.formatCurrency(s.actualCash),
-          ReportExportService.formatCurrency(s.difference),
-        ]).toList();
-
-      case ReportKind.grossProfit:
-        final gp = ReportCalculator.calculateGrossProfitReport(bills, productsMap: _productsMap);
-        return gp.items.map((it) => [
-          it.productCode,
-          it.productName,
-          it.quantity,
-          ReportExportService.formatCurrency(it.basePrice),
-          ReportExportService.formatCurrency(it.costPrice ~/ (it.quantity > 0 ? it.quantity : 1)),
-          ReportExportService.formatCurrency(it.netRevenue),
-          ReportExportService.formatCurrency(it.costPrice),
-          ReportExportService.formatCurrency(it.grossProfit),
-          '${it.grossProfitMarginPercent}%',
-        ]).toList();
-
-      case ReportKind.endOfDay:
-        final z = ReportCalculator.generateEndOfDayZReport(
-          bills: bills,
-          shifts: _currentShifts,
-          tables: _tables,
-          productsMap: _productsMap,
-          storeCode: _selectedStoreCode,
-          storeName: _currentStoreInfo.storeName,
-        );
-        return [
-          ['Doanh thu tổng (thực nhận)', ReportExportService.formatCurrency(z.tab1TongHop.netRevenue), 'Đã trừ mọi giảm giá / khuyến mãi'],
-          ['Tổng tiền hàng (trước giảm giá)', ReportExportService.formatCurrency(z.tab1TongHop.grossRevenue), 'Giá bán trước giảm giá'],
-          ['Tổng chiết khấu / Giảm giá', ReportExportService.formatCurrency(z.tab1TongHop.totalDiscount), 'Giảm bill + Món + Điểm'],
-          ['Doanh thu sau giảm giá', ReportExportService.formatCurrency(z.tab1TongHop.afterDiscount), 'Trước thuế VAT'],
-          ['Thuế GTGT (VAT)', ReportExportService.formatCurrency(z.tab1TongHop.vatTotal), 'Đã chốt trên hóa đơn'],
-          ['Doanh thu thuần (Net)', ReportExportService.formatCurrency(z.tab1TongHop.netRevenue), 'Thực tế khách trả'],
-          ['Hoàn trả (Refund)', ReportExportService.formatCurrency(z.tab1TongHop.refundAmount), 'Đơn trả lại tiền'],
-          ['Doanh thu thực thu cuối ngày', ReportExportService.formatCurrency(z.tab1TongHop.netRevenueWithoutRefund), 'NetRevenue - Refund'],
-          ['Tiền mặt thu được', ReportExportService.formatCurrency(z.tab2ThuChi.cashSales), 'Thu ngân chốt'],
-          ['Chuyển khoản QR thu được', ReportExportService.formatCurrency(z.tab2ThuChi.transferSales), 'VietQR ngân hàng'],
-          ['Tổng sản phẩm bán ra', z.tab3HangHoa.totalItemsSold, 'Ly / Đĩa'],
-          ['Số hóa đơn đã hủy', z.tab1TongHop.cancelledBillsCount, ReportExportService.formatCurrency(z.tab1TongHop.cancelledBillsAmount)],
-          ['Số món xóa / hủy', z.tab1TongHop.deletedItemsCount, 'Món đã lưu bị xóa + món của đơn hủy'],
-          ['Tổng tiền xóa / hủy món', ReportExportService.formatCurrency(z.tab1TongHop.deletedItemsAmount), 'Không cộng chung với giá trị đơn hủy'],
-        ];
-    }
-  }
-
-  List<dynamic>? _getReportTotalRow(ReportKind kind, List<BillModel> bills) {
-    if (bills.isEmpty) return null;
-    final o = ReportCalculator.calculateOverviewReport(bills, productsMap: _productsMap);
-
-    switch (kind) {
-      case ReportKind.overview:
-        return ['TỔNG CỘNG', ReportExportService.formatCurrency(o.netRevenue), '100% Khớp'];
-      case ReportKind.periodRevenue:
-        return ['TỔNG CỘNG', o.paidBillsCount, ReportExportService.formatCurrency(o.grossRevenue), ReportExportService.formatCurrency(o.totalDiscount), ReportExportService.formatCurrency(o.netRevenue), '-', '-', '-', '100%'];
-      case ReportKind.category:
-        return ['TỔNG CỘNG', '-', ReportExportService.formatCurrency(o.grossRevenue), ReportExportService.formatCurrency(o.itemDiscounts), ReportExportService.formatCurrency(o.afterDiscount), ReportExportService.formatCurrency(o.totalCostPrice), ReportExportService.formatCurrency(o.grossProfit), '${o.grossProfitMarginPercent}%'];
-      case ReportKind.product:
-        return ['TỔNG CỘNG', '', '', '', '', '-', ReportExportService.formatCurrency(o.grossRevenue), ReportExportService.formatCurrency(o.itemDiscounts), ReportExportService.formatCurrency(o.afterDiscount), ReportExportService.formatCurrency(o.totalCostPrice), ReportExportService.formatCurrency(o.grossProfit), '${o.grossProfitMarginPercent}%'];
-      case ReportKind.hourly:
-        return ['TỔNG CỘNG', o.paidBillsCount, ReportExportService.formatCurrency(o.grossRevenue), ReportExportService.formatCurrency(o.totalDiscount), ReportExportService.formatCurrency(o.vatTotal), ReportExportService.formatCurrency(o.netRevenue)];
-      case ReportKind.paymentMethods:
-        return ['TỔNG CỘNG', o.paidBillsCount, ReportExportService.formatCurrency(o.grossRevenue), ReportExportService.formatCurrency(o.totalDiscount), ReportExportService.formatCurrency(o.vatTotal), ReportExportService.formatCurrency(o.netRevenue)];
-      default:
-        return null;
-    }
-  }
+  /// Bảng của báo cáo đang chọn (dùng chung cho màn hình, Excel, PDF) — khớp Trung tâm báo cáo web
+  HubTable _hubTable(ReportKind kind, List<BillModel> bills) => ReportHubTables.build(
+        kind.code,
+        bills,
+        productsMap: _productsMap,
+        shifts: _currentShifts,
+        tables: _tables,
+        storeCode: _selectedStoreCode,
+        storeName: _currentStoreInfo.storeName,
+        billStatus: _billStatusFilter,
+        productSearch: _productSearchQuery,
+        productSort: _productSort,
+      );
 
   // ==================== UI BUILDERS ====================
 
@@ -1283,11 +1025,12 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
             children: [
               _buildKpiCard(
                 'Doanh thu thuần',
-                ReportExportService.formatCurrency(o.netRevenue),
+                ReportExportService.formatCurrency(o.afterDiscount),
                 icon: LucideIcons.wallet,
                 color: context.tc.primary,
-                prevValue: prevO?.netRevenue,
-                currentValue: o.netRevenue,
+                prevValue: prevO?.afterDiscount,
+                currentValue: o.afterDiscount,
+                subText: 'Thực thu: ${ReportExportService.formatCurrency(o.netRevenue)}',
               ),
               const SizedBox(width: 8),
               _buildKpiCard(
@@ -1307,7 +1050,7 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
                 '${o.paidBillsCount} đơn',
                 icon: LucideIcons.receiptText,
                 color: context.ink(Colors.blue.shade800),
-                subText: 'TB: ${ReportExportService.formatCurrency(o.avgRevenuePerPaidBill)}',
+                subText: 'TB thực thu: ${ReportExportService.formatCurrency(o.avgRevenuePerPaidBill)}',
               ),
               const SizedBox(width: 8),
               _buildKpiCard(
@@ -1582,9 +1325,10 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
   // ==================== BẢNG BÁO CÁO CHI TIẾT ====================
 
   Widget _buildReportTableSection() {
-    final headers = _getReportHeaders(_selectedKind);
-    final rows = _getReportRows(_selectedKind, _currentBills);
-    final totalRow = _getReportTotalRow(_selectedKind, _currentBills);
+    final table = _hubTable(_selectedKind, _currentBills);
+    final headers = table.headers;
+    final rows = table.rows;
+    final totalRow = table.total;
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

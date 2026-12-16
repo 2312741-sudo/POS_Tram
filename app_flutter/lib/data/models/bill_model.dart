@@ -273,10 +273,12 @@ class BillModel {
     }
 
     final itemsGross = items.fold<int>(0, (s, i) => s + (i.unitPrice * i.quantity));
-    final parsedSubTotal = _asInt(map['subTotal']) ?? _asInt(map['totalAmount']);
-    final subTotal = (parsedSubTotal != null && parsedSubTotal > 0)
-        ? parsedSubTotal
-        : (itemsGross > 0 ? itemsGross : (parsedSubTotal ?? 0));
+    // Tổng doanh thu (trước giảm): subTotal > 0 → dùng; thiếu → cộng tiền gốc các món; không có món → totalAmount.
+    // KHÔNG lấy totalAmount trước tiền gốc món (totalAmount của hóa đơn cũ là số đã trừ giảm giá). Khớp billSubTotal (web).
+    final storedSubTotal = _asInt(map['subTotal']);
+    final subTotal = (storedSubTotal != null && storedSubTotal > 0)
+        ? storedSubTotal
+        : (itemsGross > 0 ? itemsGross : (storedSubTotal ?? _asInt(map['totalAmount']) ?? 0));
     final totalDiscount = _asInt(map['totalDiscount']) ?? _asInt(map['discountAmount']) ?? 0;
     final vatRate = _asDouble(map['vatRate']) ?? 0.0;
     final vatAmount = _asInt(map['vatAmount']) ?? 0;
@@ -440,15 +442,32 @@ class BillModel {
     return out;
   }
 
-  /// Giảm giá MÓN trên báo cáo = giảm tay trên dòng món + khuyến mãi theo món (không vượt tổng giảm)
+  /// Giảm giá MÓN trên báo cáo = giảm tay trên dòng món + khuyến mãi theo món (không vượt tổng giảm).
+  /// Khớp billItemDiscount (web).
   int get reportItemDiscount {
     final v = itemDiscountTotal + promoItemDiscount;
-    return totalDiscount > 0 && v > totalDiscount ? totalDiscount : v;
+    final total = reportTotalDiscount;
+    return total > 0 && v > total ? total : v;
   }
 
   /// Giảm giá ĐƠN trên báo cáo = tổng giảm − giảm giá món (giảm % / tiền cả hóa đơn, voucher đơn, đổi điểm)
   int get reportOrderDiscount {
-    final v = totalDiscount - reportItemDiscount;
+    final v = reportTotalDiscount - reportItemDiscount;
+    return v < 0 ? 0 : v;
+  }
+
+  /// Giảm giá do ĐỔI ĐIỂM (không vượt giảm giá cấp đơn). Khớp billPointsDiscount (web).
+  int get reportPointsDiscount {
+    final v = pointsDiscount < 0 ? 0 : pointsDiscount;
+    return v > reportOrderDiscount ? reportOrderDiscount : v;
+  }
+
+  /// Giảm giá đơn / voucher KHÔNG gồm đổi điểm. Khớp billOtherOrderDiscount (web).
+  int get reportVoucherDiscount => reportOrderDiscount - reportPointsDiscount;
+
+  /// Doanh thu thuần (Net sale) = Tổng doanh thu − Tổng giảm giá (chưa VAT). Khớp billNetSale (web).
+  int get reportNetSale {
+    final v = subTotal - reportTotalDiscount;
     return v < 0 ? 0 : v;
   }
 

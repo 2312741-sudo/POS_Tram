@@ -9,6 +9,7 @@ import '../../core/reports/report_calculator.dart';
 import '../../core/utils/share_utils.dart';
 import 'firebase_service.dart';
 import '../../core/reports/topping_split.dart';
+import '../../core/reports/vnd_cell.dart';
 
 class ExportService {
   static String sanitizeFileName(String input) {
@@ -44,27 +45,14 @@ class ExportService {
     List<BillModel>? bills,
   }) async {
     try {
-      final actualHeaders = headers ?? ['Mã HĐ', 'Bàn', 'Khu vực', 'Thu ngân', 'Thời gian', 'Trạng thái', 'Tiền hàng', 'Giảm giá món', 'Giảm giá đơn', 'Tổng giảm giá', 'Điểm dùng', 'VAT', 'Tổng tiền', 'HTTT', 'Khách hàng', 'SĐT', 'Số món xóa / hủy', 'Tiền xóa / hủy món'];
-      final actualRows = rows ?? (bills?.map((b) => [
-        b.billCode,
-        b.tableName,
-        b.zone,
-        b.staffFullName.isNotEmpty ? b.staffFullName : b.staffUsername,
-        DateFormat('dd/MM/yyyy HH:mm').format(DateTime.fromMillisecondsSinceEpoch(b.createdAt)),
-        BillReportRows.statusLabel(b.status),
-        b.subTotal,
-        b.itemDiscountTotal,
-        b.orderLevelDiscount,
-        b.totalDiscount,
-        b.pointsDiscount,
-        b.vatAmount,
-        b.finalAmount,
-        b.paymentMethod,
-        b.customerName ?? '',
-        b.customerPhone ?? '',
-        b.removedItemsCount,
-        b.removedItemsAmount,
-      ]).toList() ?? []);
+      final actualHeaders = headers ?? BillReportRows.historyHeaders;
+      final actualRows = rows ??
+          (bills == null
+              ? <List<dynamic>>[]
+              : [
+                  ...ReportCalculator.deduplicateBills(bills).map(BillReportRows.historyRow),
+                  if (bills.any((b) => b.status == 'PAID')) BillReportRows.historyTotalRow(bills),
+                ]);
 
       final excel = Excel.createExcel();
       final sheet = excel['TongQuan'];
@@ -82,6 +70,7 @@ class ExportService {
       // Data Rows
       for (final row in actualRows) {
         sheet.appendRow(row.map((cell) {
+          if (cell is Vnd) return DoubleCellValue(cell.v.toDouble());
           if (cell is num) {
             return DoubleCellValue(cell.toDouble());
           }
@@ -108,15 +97,18 @@ class ExportService {
           TextCellValue('Ghi chú'),
           TextCellValue('Số lượng'),
           TextCellValue('Đơn giá (VNĐ)'),
-          TextCellValue('Giảm giá món (VNĐ)'),
-          TextCellValue('Giảm giá đơn chia về món (VNĐ)'),
+          TextCellValue('Thành tiền trước giảm (VNĐ)'),
+          TextCellValue('Giảm giá (món + đơn) (VNĐ)'),
           TextCellValue('Thành tiền (VNĐ)'),
           TextCellValue('Người nhận order món'),
           TextCellValue('Người thanh toán'),
           TextCellValue('Thời gian gọi món'),
         ]);
 
-        for (final b in bills) {
+        var sumQty = 0, sumGross = 0, sumDisc = 0, sumNet = 0;
+        for (final b in ReportCalculator.deduplicateBills(bills)) {
+          // Chỉ hóa đơn hoàn thành mới cộng vào dòng tổng (khớp Doanh thu thuần của báo cáo)
+          final countTotal = b.status == 'PAID';
           // Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món
           final lines = splitBillLines(b.items, b.reportTotalDiscount,
               (it) => splitLineParts(it, mainKey: it.name, mainUnitCost: 0, productsMap: productsMap));
@@ -127,6 +119,12 @@ class ExportService {
                 : DateFormat('dd/MM/yyyy HH:mm').format(DateTime.fromMillisecondsSinceEpoch(b.createdAt));
             // Topping tách thành dòng riêng (số lượng + tiền riêng)
             for (final part in line.parts) {
+              if (countTotal) {
+                sumQty += part.quantity;
+                sumGross += part.grossRevenue;
+                sumDisc += part.discount;
+                sumNet += part.netRevenue;
+              }
               itemSheet.appendRow([
                 TextCellValue(b.billCode),
                 TextCellValue(b.tableName),
@@ -138,8 +136,8 @@ class ExportService {
                 TextCellValue(part.isTopping ? '' : item.note),
                 DoubleCellValue(part.quantity.toDouble()),
                 DoubleCellValue(part.quantity > 0 ? (part.grossRevenue / part.quantity).roundToDouble() : 0),
-                DoubleCellValue(part.itemDiscount.toDouble()),
-                DoubleCellValue(part.orderDiscount.toDouble()),
+                DoubleCellValue(part.grossRevenue.toDouble()),
+                DoubleCellValue(part.discount.toDouble()),
                 DoubleCellValue(part.netRevenue.toDouble()),
                 TextCellValue(item.orderedByName.isNotEmpty ? item.orderedByName : b.orderStaffSummary),
                 TextCellValue(b.staffFullName.isNotEmpty ? b.staffFullName : b.staffUsername),
@@ -149,13 +147,25 @@ class ExportService {
           }
         }
 
+        if (bills.any((b) => b.status == 'PAID')) {
+          itemSheet.appendRow([
+            TextCellValue('TỔNG (HĐ hoàn thành)'),
+            TextCellValue(''), TextCellValue(''), TextCellValue(''), TextCellValue(''), TextCellValue(''),
+            DoubleCellValue(sumQty.toDouble()),
+            TextCellValue(''),
+            DoubleCellValue(sumGross.toDouble()),
+            DoubleCellValue(sumDisc.toDouble()),
+            DoubleCellValue(sumNet.toDouble()),
+          ]);
+        }
+
         // Sheet: Món đã xóa (có lý do)
         final deletedRows = bills.expand((b) => BillReportRows.deletedRows(b, productsMap: productsMap)).toList();
         if (deletedRows.isNotEmpty) {
           final delSheet = excel['MonXoa'];
           delSheet.appendRow(BillReportRows.deletedHeaders.map((h) => TextCellValue(h)).toList());
           for (final row in deletedRows) {
-            delSheet.appendRow(row.map<CellValue?>((c) => c is num ? DoubleCellValue(c.toDouble()) : TextCellValue(c.toString())).toList());
+            delSheet.appendRow(row.map<CellValue?>((c) => c is Vnd ? DoubleCellValue(c.v.toDouble()) : c is num ? DoubleCellValue(c.toDouble()) : TextCellValue(c.toString())).toList());
           }
         }
 

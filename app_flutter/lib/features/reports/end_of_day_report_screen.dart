@@ -14,6 +14,7 @@ import '../../core/domain/shift_scope.dart';
 import '../../core/reports/report_calculator.dart';
 import '../../core/reports/report_models.dart';
 import '../../core/reports/report_export_service.dart';
+import '../../core/reports/report_hub_tables.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/format_utils.dart';
@@ -986,7 +987,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
         TextCellValue('Nhân viên bán'),
         TextCellValue('Đơn giá (VNĐ)'),
         TextCellValue('Số lượng bán'),
-        TextCellValue('Doanh thu món (VNĐ)'),
+        TextCellValue('Doanh thu thuần (VNĐ)'),
         TextCellValue('Tỷ trọng ${isAmt ? "doanh thu" : "số lượng"} (%)'),
       ]);
 
@@ -1021,6 +1022,19 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
           DoubleCellValue(qty.toDouble()),
           DoubleCellValue(rev.toDouble()),
           TextCellValue('$pct%'),
+        ]);
+      }
+      if (list.isNotEmpty) {
+        // Tổng doanh thu thuần các món = Doanh thu thuần của Báo cáo tổng quan (cùng bộ lọc)
+        sheet.appendRow([
+          TextCellValue('TỔNG CỘNG'),
+          TextCellValue(''),
+          TextCellValue(''),
+          TextCellValue(''),
+          TextCellValue(''),
+          DoubleCellValue(totalQty.toDouble()),
+          DoubleCellValue(totalRev.toDouble()),
+          TextCellValue('100%'),
         ]);
       }
 
@@ -1072,7 +1086,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
           TextCellValue('Tên món'),
           TextCellValue('Đơn giá (VNĐ)'),
           TextCellValue('Số lượng bán'),
-          TextCellValue('Doanh thu (VNĐ)'),
+          TextCellValue('Doanh thu thuần (VNĐ)'),
         ]);
 
         final Map<String, Map<String, Map<String, dynamic>>> staffMap = {};
@@ -1326,12 +1340,13 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
                   title: const Text('Quy ước tính toán Báo Cáo Cuối Ngày'),
                   content: const SingleChildScrollView(
                     child: Text(
-                      '• Doanh thu tổng (thực nhận): Số tiền thực tế thu của khách, đã trừ mọi giảm giá / khuyến mãi (gồm thuế GTGT).\n'
-                      '• Tổng tiền hàng: Tiền hàng theo giá bán trước khi áp dụng chiết khấu/khuyến mãi.\n'
+                      '• Tổng doanh thu (Gross sale): Tiền hàng theo giá bán, trước mọi giảm giá / khuyến mãi.\n'
+                      '• Doanh thu thuần (Net sale) = Tổng doanh thu − Tổng giảm giá (giảm món + giảm đơn + đổi điểm).\n'
+                      '• Thực thu = Doanh thu thuần + thuế VAT = tiền khách trả (Tiền mặt + Chuyển khoản + Thẻ).\n'
                       '• Giảm giá món: Giảm trên từng món (giảm tay, combo, tặng / giảm món, đồng giá).\n'
                       '• Giảm giá hóa đơn: Giảm cả hóa đơn, voucher, trừ điểm.\n'
                       '• Đang phục vụ: Thống kê tức thời các bàn đang có khách ngồi tại quán.\n'
-                      '• Doanh thu thuần: Doanh thu bán hàng trừ chi phí hoàn trả hàng.',
+                      '• Thực thu sau hoàn trả: Thực thu trừ tiền hoàn trả khách.',
                     ),
                   ),
                   actions: [
@@ -1496,33 +1511,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
         storeCode: store.storeCode,
         storeName: store.storeName,
       );
-      final t1 = z.tab1TongHop;
-      final t2 = z.tab2ThuChi;
-      final rows = [
-        ['Tổng doanh thu (Gross sale)', ReportExportService.formatCurrency(t1.grossRevenue), 'VND'],
-        ['Tổng giảm giá món', ReportExportService.formatCurrency(t1.itemDiscounts), 'VND'],
-        ['Tổng giảm giá hóa đơn', ReportExportService.formatCurrency(t1.billDiscounts), 'VND'],
-        ['Tổng chiết khấu / Giảm giá', ReportExportService.formatCurrency(t1.totalDiscount), 'VND'],
-        ['Doanh thu sau chiết khấu', ReportExportService.formatCurrency(t1.afterDiscount), 'VND'],
-        ['Tiền thuế GTGT (VAT)', ReportExportService.formatCurrency(t1.vatTotal), 'VND'],
-        ['Doanh thu thuần (Net sale)', ReportExportService.formatCurrency(t1.netRevenue), 'VND'],
-        ['Tiền hoàn trả hàng', ReportExportService.formatCurrency(t1.refundAmount), 'VND'],
-        ['Doanh thu thực thu cuối ngày', ReportExportService.formatCurrency(t1.netRevenueWithoutRefund), 'VND'],
-        ['Số hóa đơn đã thanh toán', t1.paidBillsCount, 'Đơn'],
-        ['Doanh thu trung bình / đơn', ReportExportService.formatCurrency(t1.avgRevenuePerBill), 'VND/đơn'],
-        ['Tổng số lượng khách', t1.totalGuests, 'Khách'],
-        ['Bán hàng thu tiền mặt', ReportExportService.formatCurrency(t2.cashSales), 'VND'],
-        ['Bán hàng chuyển khoản QR', ReportExportService.formatCurrency(t2.transferSales), 'VND'],
-        ['Bán hàng qua thẻ / POS', ReportExportService.formatCurrency(t2.cardSales), 'VND'],
-        ['Tổng tiền thu bán hàng', ReportExportService.formatCurrency(t2.totalRevenue), 'VND'],
-        ['Tổng thu nộp tiền vào quỹ', ReportExportService.formatCurrency(t2.cashInTotal), 'VND'],
-        ['Tổng chi rút tiền quỹ', ReportExportService.formatCurrency(t2.cashOutTotal), 'VND'],
-        ['Tổng tiền hoàn trả khách', ReportExportService.formatCurrency(t2.refundTotal), 'VND'],
-        ['Số hóa đơn đã hủy', t1.cancelledBillsCount, 'Đơn'],
-        ['Giá trị hóa đơn hủy', ReportExportService.formatCurrency(t1.cancelledBillsAmount), 'VND'],
-        ['Số món xóa / hủy', t1.deletedItemsCount, 'Món'],
-        ['Tổng tiền xóa / hủy món', ReportExportService.formatCurrency(t1.deletedItemsAmount), 'VND'],
-      ];
+      final rows = ReportHubTables.endOfDayExportRows(z);
       final now = DateTime.now();
       final start = _customStartDate ?? DateTime(now.year, now.month, now.day);
       final end = _customEndDate ?? start;
@@ -1565,33 +1554,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
         storeCode: store.storeCode,
         storeName: store.storeName,
       );
-      final t1 = z.tab1TongHop;
-      final t2 = z.tab2ThuChi;
-      final rows = [
-        ['Tổng doanh thu (Gross sale)', ReportExportService.formatCurrency(t1.grossRevenue), 'VND'],
-        ['Tổng giảm giá món', ReportExportService.formatCurrency(t1.itemDiscounts), 'VND'],
-        ['Tổng giảm giá hóa đơn', ReportExportService.formatCurrency(t1.billDiscounts), 'VND'],
-        ['Tổng chiết khấu / Giảm giá', ReportExportService.formatCurrency(t1.totalDiscount), 'VND'],
-        ['Doanh thu sau chiết khấu', ReportExportService.formatCurrency(t1.afterDiscount), 'VND'],
-        ['Tiền thuế GTGT (VAT)', ReportExportService.formatCurrency(t1.vatTotal), 'VND'],
-        ['Doanh thu thuần (Net sale)', ReportExportService.formatCurrency(t1.netRevenue), 'VND'],
-        ['Tiền hoàn trả hàng', ReportExportService.formatCurrency(t1.refundAmount), 'VND'],
-        ['Doanh thu thực thu cuối ngày', ReportExportService.formatCurrency(t1.netRevenueWithoutRefund), 'VND'],
-        ['Số hóa đơn đã thanh toán', t1.paidBillsCount, 'Đơn'],
-        ['Doanh thu trung bình / đơn', ReportExportService.formatCurrency(t1.avgRevenuePerBill), 'VND/đơn'],
-        ['Tổng số lượng khách', t1.totalGuests, 'Khách'],
-        ['Bán hàng thu tiền mặt', ReportExportService.formatCurrency(t2.cashSales), 'VND'],
-        ['Bán hàng chuyển khoản QR', ReportExportService.formatCurrency(t2.transferSales), 'VND'],
-        ['Bán hàng qua thẻ / POS', ReportExportService.formatCurrency(t2.cardSales), 'VND'],
-        ['Tổng tiền thu bán hàng', ReportExportService.formatCurrency(t2.totalRevenue), 'VND'],
-        ['Tổng thu nộp tiền vào quỹ', ReportExportService.formatCurrency(t2.cashInTotal), 'VND'],
-        ['Tổng chi rút tiền quỹ', ReportExportService.formatCurrency(t2.cashOutTotal), 'VND'],
-        ['Tổng tiền hoàn trả khách', ReportExportService.formatCurrency(t2.refundTotal), 'VND'],
-        ['Số hóa đơn đã hủy', t1.cancelledBillsCount, 'Đơn'],
-        ['Giá trị hóa đơn hủy', ReportExportService.formatCurrency(t1.cancelledBillsAmount), 'VND'],
-        ['Số món xóa / hủy', t1.deletedItemsCount, 'Món'],
-        ['Tổng tiền xóa / hủy món', ReportExportService.formatCurrency(t1.deletedItemsAmount), 'VND'],
-      ];
+      final rows = ReportHubTables.endOfDayExportRows(z);
       final now = DateTime.now();
       final start = _customStartDate ?? DateTime(now.year, now.month, now.day);
       final end = _customEndDate ?? start;
@@ -1704,26 +1667,32 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
           title: 'TỔNG KẾT BÁN HÀNG',
           rows: [
             _buildReportRow(
-              'Doanh thu tổng (thực nhận)',
+              'Thực thu (tiền khách trả)',
               FormatUtils.vnd(_netRevenue),
-              subtitle: 'Đã trừ mọi giảm giá / khuyến mãi • gồm ${FormatUtils.vnd(_vatTotal)} tiền thuế VAT',
+              subtitle: 'Doanh thu thuần + ${FormatUtils.vnd(_vatTotal)} tiền thuế VAT',
               isBold: true,
               color: const Color(0xFF7E2930),
             ),
-            _buildReportRow('Tổng tiền hàng (trước giảm giá)', FormatUtils.vnd(_grossRevenue)),
-            _buildReportRow('Tổng giảm giá món', FormatUtils.vnd(_itemDiscounts)),
-            _buildReportRow('Tổng giảm giá hóa đơn / Điểm', FormatUtils.vnd(_billDiscounts)),
+            _buildReportRow('Tổng doanh thu (Gross sale)', FormatUtils.vnd(_grossRevenue), subtitle: 'Trước giảm giá'),
+            _buildReportRow('Giảm giá món', FormatUtils.vnd(_itemDiscounts)),
+            _buildReportRow('Giảm giá đơn / voucher / đổi điểm', FormatUtils.vnd(_billDiscounts)),
             _buildReportRow(
-              'Tổng tiền giảm giá',
+              'Tổng giảm giá',
               FormatUtils.vnd(_totalDiscount),
               isBold: true,
               color: const Color(0xFFC93B2B),
             ),
-            _buildReportRow('Doanh thu sau giảm giá (Pre-VAT)', FormatUtils.vnd(_afterDiscount)),
+            _buildReportRow(
+              'Doanh thu thuần (Net sale)',
+              FormatUtils.vnd(_afterDiscount),
+              subtitle: 'Tổng doanh thu − Tổng giảm giá',
+              isBold: true,
+              color: const Color(0xFF7E2930),
+            ),
             _buildReportRow(
               'Doanh thu ước tính cả ngày',
               FormatUtils.vnd(_netRevenue + _servingEstimatedRevenue),
-              subtitle: 'Tổng doanh thu + Đơn đang phục vụ',
+              subtitle: 'Thực thu + Đơn đang phục vụ',
               isBold: true,
               color: const Color(0xFFC47820),
             ),
@@ -1734,9 +1703,9 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
               color: const Color(0xFFC93B2B),
             ),
             _buildReportRow(
-              'Doanh thu thực thu cuối ngày',
+              'Thực thu cuối ngày',
               FormatUtils.vnd(_netRevenueWithoutRefund),
-              subtitle: 'Doanh thu thuần trừ tiền hoàn trả',
+              subtitle: 'Thực thu trừ tiền hoàn trả',
               isBold: true,
               color: const Color(0xFF146A65),
             ),
@@ -1773,7 +1742,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
           rows: [
             _buildReportRow('Số hóa đơn hoàn tất', '${_paidBills.length} đơn', isBold: true),
             _buildReportRow('Số khách phục vụ', '$_totalPaidGuests người'),
-            _buildReportRow('Doanh thu TB / Đơn', FormatUtils.vnd(_avgRevenuePerBill), isBold: true),
+            _buildReportRow('Thực thu TB / Đơn', FormatUtils.vnd(_avgRevenuePerBill), isBold: true),
           ],
         ),
 
@@ -1838,7 +1807,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
             _buildReportRow('Tiền chi vặt từ két (Cash Out)', FormatUtils.vnd(_totalCashOut), color: const Color(0xFFC93B2B)),
             _buildReportRow('Tổng tiền hoàn lại khách (Refund)', FormatUtils.vnd(_refundAmount), color: const Color(0xFFC93B2B)),
             _buildReportRow('Tiền thuế GTGT (VAT) chốt trên bill', FormatUtils.vnd(_vatTotal)),
-            _buildReportRow('Tổng chiết khấu / Khuyến mãi', FormatUtils.vnd(_totalDiscount), color: const Color(0xFFC93B2B)),
+            _buildReportRow('Tổng giảm giá / Khuyến mãi', FormatUtils.vnd(_totalDiscount), color: const Color(0xFFC93B2B)),
           ],
         ),
         if (_auth.canViewAllShifts) ..._buildPerAccountShiftSection(),
@@ -2571,7 +2540,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
                                 Text(
                                   _productViewMode == 'AMOUNT'
                                       ? 'Đơn giá: ${FormatUtils.vnd(item['unitPrice'])} • $qty phần bán ra'
-                                      : 'Đơn giá: ${FormatUtils.vnd(item['unitPrice'])} • Doanh thu: ${FormatUtils.vnd(rev)}',
+                                      : 'Đơn giá: ${FormatUtils.vnd(item['unitPrice'])} • Doanh thu thuần: ${FormatUtils.vnd(rev)}',
                                   style: GoogleFonts.beVietnamPro(fontSize: 12, color: context.tc.textSecondary),
                                 ),
                                 if (staffLabel.isNotEmpty)

@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../permissions/app_permissions.dart';
 import 'report_date_utils.dart';
+import 'vnd_cell.dart';
 import '../../core/utils/share_utils.dart';
 
 /// Người dùng không có quyền xuất file (EXPORT_REPORTS / EXPORT_DATA).
@@ -133,6 +134,7 @@ class ReportExportService {
       sheet.appendRow(row.map<CellValue>((cell) {
         if (cell == null) return TextCellValue('');
         if (cell is int) return IntCellValue(cell);
+        if (cell is Vnd) return IntCellValue(cell.v);
         if (cell is double) return DoubleCellValue(cell);
         if (cell is num) return DoubleCellValue(cell.toDouble());
         return TextCellValue(cell.toString());
@@ -144,6 +146,7 @@ class ReportExportService {
       sheet.appendRow(totalRow.map<CellValue>((cell) {
         if (cell == null) return TextCellValue('');
         if (cell is int) return IntCellValue(cell);
+        if (cell is Vnd) return IntCellValue(cell.v);
         if (cell is double) return DoubleCellValue(cell);
         if (cell is num) return DoubleCellValue(cell.toDouble());
         return TextCellValue(cell.toString());
@@ -177,6 +180,7 @@ class ReportExportService {
           subSheet.appendRow(row.map<CellValue>((cell) {
             if (cell == null) return TextCellValue('');
             if (cell is int) return IntCellValue(cell);
+            if (cell is Vnd) return IntCellValue(cell.v);
             if (cell is double) return DoubleCellValue(cell);
             if (cell is num) return DoubleCellValue(cell.toDouble());
             return TextCellValue(cell.toString());

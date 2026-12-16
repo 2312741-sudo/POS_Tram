@@ -1,8 +1,9 @@
 // Dòng báo cáo hóa đơn dùng chung cho màn hình báo cáo & xuất Excel (thuần Dart).
 //
 // - Trạng thái: PAID → "Hoàn thành", CANCELLED → "Đã hủy".
-// - "Giảm giá món" = tổng lineDiscountTotal của các dòng.
-// - "Giảm giá đơn" = totalDiscount − giảm giá món (voucher/CTKM + đổi điểm).
+// - Tổng doanh thu − (Giảm giá món + Giảm giá đơn / voucher / điểm) = Doanh thu thuần; + VAT = Thực thu.
+// - "Giảm giá món" = giảm tay trên dòng + khuyến mãi theo món; "Giảm giá đơn" = tổng giảm − giảm giá món.
+// - Chi tiết món: giảm giá đơn chia về từng món → "Thành tiền" cộng lại = Doanh thu thuần. Khớp lib/reports-hub.ts (web).
 import 'package:intl/intl.dart';
 
 import '../../data/models/bill_model.dart';
@@ -10,6 +11,7 @@ import '../../data/models/product_model.dart';
 import '../../data/models/order_item_model.dart';
 import 'report_calculator.dart';
 import 'topping_split.dart';
+import 'vnd_cell.dart';
 
 class BillReportRows {
   static String statusLabel(String status) {
@@ -50,11 +52,12 @@ class BillReportRows {
     'Bàn',
     'Thu ngân',
     'Trạng thái',
-    'Tiền hàng',
+    'Tổng doanh thu',
     'Giảm giá món',
-    'Giảm giá đơn',
+    'Giảm giá đơn / voucher / điểm',
+    'Doanh thu thuần',
     'VAT',
-    'Tổng thanh toán',
+    'Thực thu',
     'HTTT',
     'Mã voucher',
     'Số món xóa / hủy',
@@ -67,16 +70,70 @@ class BillReportRows {
         b.tableName,
         b.staffFullName.isNotEmpty ? b.staffFullName : b.staffUsername,
         statusLabel(b.status),
-        b.subTotal,
-        b.reportItemDiscount,
-        b.reportOrderDiscount,
-        b.vatAmount,
-        b.finalAmount,
+        Vnd(b.subTotal),
+        Vnd(b.reportItemDiscount),
+        Vnd(b.reportOrderDiscount),
+        Vnd(b.reportNetSale),
+        Vnd(b.vatAmount),
+        Vnd(b.finalAmount),
         b.paymentMethod,
         voucherCodes(b),
         b.removedItemsCount,
+        Vnd(b.removedItemsAmount),
+      ];
+
+  /// Dòng tổng của danh sách hóa đơn — chỉ cộng hóa đơn HOÀN THÀNH (khớp Báo cáo tổng quan)
+  static List<dynamic> summaryTotalRow(List<BillModel> paidBills) {
+    int sum(int Function(BillModel) f) => paidBills.fold<int>(0, (s, b) => s + f(b));
+    return [
+      'TỔNG ${paidBills.length} HĐ HOÀN THÀNH', '', '', '', '',
+      Vnd(sum((b) => b.subTotal)),
+      Vnd(sum((b) => b.reportItemDiscount)),
+      Vnd(sum((b) => b.reportOrderDiscount)),
+      Vnd(sum((b) => b.reportNetSale)),
+      Vnd(sum((b) => b.vatAmount)),
+      Vnd(sum((b) => b.finalAmount)),
+      '', '', '-', '-',
+    ];
+  }
+
+  /// File Excel "Lịch sử hóa đơn" (lịch sử / quản lý hóa đơn / doanh thu): mỗi hóa đơn một dòng, tiền là số
+  static const List<String> historyHeaders = [
+    'Mã HĐ', 'Bàn', 'Khu vực', 'Thu ngân', 'Thời gian', 'Trạng thái',
+    'Tổng doanh thu', 'Giảm giá món', 'Giảm giá đơn / voucher', 'Điểm dùng', 'Giảm giá đổi điểm', 'Tổng giảm giá',
+    'Doanh thu thuần', 'VAT', 'Thực thu', 'HTTT', 'Khách hàng', 'SĐT', 'Số món xóa / hủy', 'Tiền xóa / hủy món',
+  ];
+
+  static List<dynamic> historyRow(BillModel b) => [
+        b.billCode,
+        b.tableName,
+        b.zone,
+        b.staffFullName.isNotEmpty ? b.staffFullName : b.staffUsername,
+        _time(b.reportTimeMs),
+        statusLabel(b.status),
+        b.subTotal,
+        b.reportItemDiscount,
+        b.reportVoucherDiscount,
+        b.pointsUsed,
+        b.reportPointsDiscount,
+        b.reportTotalDiscount,
+        b.reportNetSale,
+        b.vatAmount,
+        b.finalAmount,
+        b.paymentMethod,
+        b.customerName ?? '',
+        b.customerPhone ?? '',
+        b.removedItemsCount,
         b.removedItemsAmount,
       ];
+
+  /// Dòng tổng: chỉ cộng hóa đơn HOÀN THÀNH (đơn hủy / hoàn tiền không tính doanh thu)
+  static List<dynamic> historyTotalRow(List<BillModel> bills) {
+    final paid = ReportCalculator.deduplicateBills(bills).where((b) => b.status == 'PAID').toList();
+    final rows = paid.map(historyRow).toList();
+    int sum(int i) => rows.fold<int>(0, (s, r) => s + _num(r[i]));
+    return ['TỔNG ${paid.length} HĐ HOÀN THÀNH', '', '', '', '', '', for (var i = 6; i <= 14; i++) sum(i), '', '', '', '', ''];
+  }
 
   static const List<String> itemHeaders = [
     'Mã HĐ',
@@ -88,8 +145,7 @@ class BillReportRows {
     'Số lượng',
     'Đơn giá',
     'Thành tiền trước giảm',
-    'Giảm giá món',
-    'Giảm giá đơn chia về món',
+    'Giảm giá (món + đơn)',
     'Thành tiền',
   ];
 
@@ -107,13 +163,20 @@ class BillReportRows {
               part.isTopping ? '+ ${part.name}' : line.item.name,
               part.isTopping ? 'Topping (kèm ${part.parentName})' : _optionsWithoutToppings(line.item),
               part.quantity,
-              part.quantity > 0 ? (part.grossRevenue / part.quantity).round() : 0,
-              part.grossRevenue,
-              part.itemDiscount,
-              part.orderDiscount,
-              part.netRevenue,
+              Vnd(part.quantity > 0 ? (part.grossRevenue / part.quantity).round() : 0),
+              Vnd(part.grossRevenue),
+              Vnd(part.discount),
+              Vnd(part.netRevenue),
             ],
       ];
+
+  /// Dòng tổng của chi tiết món
+  static List<dynamic> itemTotalRow(List<List<dynamic>> rows) {
+    int sum(int i) => rows.fold<int>(0, (s, r) => s + _num(r[i]));
+    return ['TỔNG CỘNG', '', '', '', '', '', sum(6), '-', Vnd(sum(8)), Vnd(sum(9)), Vnd(sum(10))];
+  }
+
+  static int _num(dynamic c) => c is Vnd ? c.v : (c is int ? c : 0);
 
   /// Size / đường / đá (topping đã có dòng riêng)
   static String _optionsWithoutToppings(OrderItemModel i) =>
@@ -143,8 +206,8 @@ class BillReportRows {
             ReportCalculator.resolveProductCode(e.productId, e.name, productsMap),
             e.name,
             e.quantity,
-            e.unitPrice,
-            e.amount,
+            Vnd(e.unitPrice),
+            Vnd(e.amount),
             e.reason,
             e.staffFullName.isNotEmpty ? e.staffFullName : e.staffUsername,
             e.sentToKitchen ? 'Có' : 'Không',
