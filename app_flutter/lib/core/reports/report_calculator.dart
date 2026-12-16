@@ -789,8 +789,7 @@ class ReportCalculator {
           promoCode: code,
           name: resolvedName,
         ));
-        // Lọc theo nhân viên: lượt áp dụng chỉ tính cho người bấm khuyến mãi
-        if (d.countsBill) campaignMap[key]!.usedCount += 1;
+        campaignMap[key]!.usedCount += 1;
         campaignMap[key]!.discountAmount += d.amount;
         final comboCnt = PromoAttribution.comboCountOf(d);
         campaignMap[key]!.comboCount += comboCnt;
@@ -1053,7 +1052,7 @@ class ReportCalculator {
         final comboCnt = PromoAttribution.comboCountOf(d);
         acc.comboCount += comboCnt;
         if (voucherCode.isNotEmpty) acc.voucherCodesUsed += 1;
-        if (d.countsBill && seenInBill.add(key)) {
+        if (seenInBill.add(key)) {
           acc.billCount += 1;
           acc.revenue += b.finalAmount;
         }

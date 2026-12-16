@@ -89,16 +89,16 @@ describe("Trung tâm báo cáo web (giống app)", () => {
 describe("Báo cáo khuyến mãi lọc nhân viên theo NGƯỜI BẤM MÓN", () => {
   it("combo tính cho người bấm món (Khoa), không cho người thu tiền (An); cộng lại không dư", () => {
     const own = bill("P1", vn(2026, 10, 29, 9), [{ name: "A", price: 10000, orderedBy: "kh", orderedByName: "Khoa" }], {
-      staffUsername: "kh", staffFullName: "Khoa", shiftId: "S1", discounts: [{ campaignId: "C", description: "Combo", amount: 10000, comboCount: 1 }],
+      staffUsername: "kh", staffFullName: "Khoa", shiftId: "S1", discounts: [{ campaignId: "C", campaignType: "BUY_X_GET_Y", description: "Combo", amount: 10000, comboCount: 1 }],
     } as never);
     // Hóa đơn cũ (chưa lưu staffShares): cả đơn do Khoa bấm, An thu tiền → tính cho Khoa
     const other = bill("P2", vn(2026, 10, 29, 10), [{ name: "A", price: 10000, orderedBy: "kh", orderedByName: "Khoa" }], {
-      staffUsername: "an", staffFullName: "An", shiftId: "S2", discounts: [{ campaignId: "C", description: "Combo", amount: 10000, comboCount: 1 }],
+      staffUsername: "an", staffFullName: "An", shiftId: "S2", discounts: [{ campaignId: "C", campaignType: "BUY_X_GET_Y", description: "Combo", amount: 10000, comboCount: 1 }],
     } as never);
     // Hóa đơn mới: combo chia theo người bấm món bánh
     const split = bill("P3", vn(2026, 10, 29, 11), [{ name: "A", price: 10000, orderedBy: "kh", orderedByName: "Khoa" }], {
       staffUsername: "an", staffFullName: "An", shiftId: "S2",
-      discounts: [{ campaignId: "C", description: "Combo", amount: 20000, comboCount: 2,
+      discounts: [{ campaignId: "C", campaignType: "BUY_X_GET_Y", description: "Combo", amount: 20000, comboCount: 2,
         staffShares: [{ u: "kh", n: "Khoa", amount: 10000, combo: 1 }, { u: "an", n: "An", amount: 10000, combo: 1 }] }],
     } as never);
     const all = [own, other, split];

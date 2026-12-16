@@ -121,8 +121,8 @@ export default function PromotionReportPage() {
     const active = activeStaffNameSet(usersList);
     return names.filter((n) => n === UNKNOWN_PROMO_STAFF || active.has(n.trim().toLowerCase()));
   }, [fullReport, usersList]);
-  // Bộ lọc nhân viên: tính cho NGƯỜI BẤM MÓN được ưu đãi (combo tính cho người bấm món được giảm, không phải thu ngân).
-  // Mỗi hóa đơn chỉ giữ phần khuyến mãi của người đó (staffShares; hóa đơn cũ: người bấm duy nhất / thu ngân).
+  // Bộ lọc nhân viên: combo tính cho NGƯỜI BẤM MÓN được giảm (cái bánh); mã khuyến mãi / giảm đơn khác tính cả khoản cho
+  // NGƯỜI BẤM KHUYẾN MÃI (hóa đơn cũ / tự áp: thu ngân). Mỗi hóa đơn chỉ giữ phần khuyến mãi của người đó.
   const activeStaff = staffFilter !== "ALL" && staffOptions.includes(staffFilter) ? staffFilter : "ALL";
   // Bộ lọc chương trình: tính riêng một chương trình (vd combo bánh + nước) — cả thẻ tổng và bảng theo nhân viên
   const campaignOptions = useMemo(() => fullReport.campaigns.map((c) => ({ key: c.key, name: c.name })), [fullReport]);

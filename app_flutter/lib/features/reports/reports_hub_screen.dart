@@ -494,8 +494,8 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
       orElse: () => StaffFilterOption(id: _selectedStaff, displayName: _selectedStaff, aliases: {_selectedStaff}),
     );
 
-    // Báo cáo khuyến mãi / chương trình: lọc nhân viên theo NGƯỜI BẤM MÓN được ưu đãi (combo tính cho người bấm món
-    // được giảm, không phải thu ngân) — mỗi hóa đơn chỉ giữ phần khuyến mãi của người đó (PromoAttribution).
+    // Báo cáo khuyến mãi / chương trình: combo tính cho NGƯỜI BẤM MÓN được giảm (cái bánh); mã khuyến mãi / giảm đơn khác
+    // tính cả khoản cho NGƯỜI BẤM KHUYẾN MÃI (cũ / tự áp: thu ngân) — mỗi hóa đơn chỉ giữ phần của người đó (PromoAttribution).
     if (onlyCashier) {
       final byShift = ReportCalculator.filterHubBills(dateFiltered, shiftId: _selectedShiftId);
       if (_selectedStaff == 'ALL') return byShift;

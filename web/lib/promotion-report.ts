@@ -6,7 +6,7 @@
  * dữ liệu cũ có thể chỉ có promoId / promoCode / promoName / name / description.
  * Nhóm theo campaignId → promoId → mã (programCode/promoCode) → tên.
  */
-import { discountStaffShares, discountComboCount, discountApplier, discountCountsBill, sameStaff } from "./promo-attribution";
+import { discountStaffShares, discountComboCount } from "./promo-attribution";
 import { deduplicateBills, getBillTimestamp, isRevenueBill, type HistoryOrder } from "./reports";
 
 export interface CampaignBillRow {
@@ -23,8 +23,6 @@ export interface CampaignBillRow {
   pointsUsed?: number;
   /** Số lượng combo áp dụng trên hóa đơn này */
   comboCount?: number;
-  /** false = nhân viên này không bấm khuyến mãi trên hóa đơn → không tính Số HĐ / doanh thu HĐ cho họ */
-  ownsBill?: boolean;
 }
 
 /** Số liệu khuyến mãi theo nhân viên (người thanh toán / áp dụng khuyến mãi trên hóa đơn) */
@@ -40,10 +38,7 @@ export interface StaffPromoRow {
 
 export const UNKNOWN_PROMO_STAFF = "Không rõ";
 
-/**
- * Gộp các dòng hóa đơn theo nhân viên. Tiền giảm / combo: theo người bấm món. Số HĐ và doanh thu HĐ: chỉ người BẤM
- * KHUYẾN MÃI (dòng ownsBill !== false), mỗi hóa đơn một lần.
- */
+/** Gộp các dòng hóa đơn theo nhân viên. Mỗi hóa đơn chỉ tính một lần cho số HĐ và doanh thu. */
 export function staffBreakdown(rows: CampaignBillRow[]): StaffPromoRow[] {
   const map = new Map<string, StaffPromoRow & { _bills: Set<string> }>();
   for (const r of rows) {
@@ -57,7 +52,7 @@ export function staffBreakdown(rows: CampaignBillRow[]): StaffPromoRow[] {
     e.comboCount += r.comboCount || 0;
     e.pointsUsed += r.pointsUsed || 0;
     e.vouchersUsed += r.voucherCode ? r.voucherCode.split(", ").filter(Boolean).length : 0;
-    if (r.ownsBill !== false && !e._bills.has(r.billId)) {
+    if (!e._bills.has(r.billId)) {
       e._bills.add(r.billId);
       e.billCount += 1;
       e.revenue += r.finalAmount;
@@ -180,7 +175,7 @@ export function onlyCampaign(bills: HistoryOrder[], key: string): HistoryOrder[]
 
 /** Tổng hợp khuyến mãi theo chiến dịch cho các hóa đơn PAID */
 export function calculateCampaignReport(bills: HistoryOrder[]): CampaignReport {
-  const map = new Map<string, CampaignSummary & { _bills: Map<string, CampaignBillRow>; _counted: Set<string>; _codes: Set<string>; _staff: CampaignBillRow[] }>();
+  const map = new Map<string, CampaignSummary & { _bills: Map<string, CampaignBillRow>; _codes: Set<string>; _staff: CampaignBillRow[] }>();
   const promoBills = new Map<string, number>();
   let vouchersUsed = 0;
   let totalDiscount = 0;
@@ -191,7 +186,6 @@ export function calculateCampaignReport(bills: HistoryOrder[]): CampaignReport {
     const discounts = discountsOf(b);
     if (discounts.length === 0) continue;
     const finalAmount = Number(b.finalAmount != null ? b.finalAmount : b.totalAmount || 0) || 0;
-    let billCounted = false;
     for (const d of discounts) {
       const amount = Math.max(0, Number(d.amount) || 0);
       const comboCount = discountComboCount(d as never);
@@ -214,7 +208,6 @@ export function calculateCampaignReport(bills: HistoryOrder[]): CampaignReport {
           bills: [],
           staffRows: [],
           _bills: new Map(),
-          _counted: new Set(),
           _codes: new Set(),
           _staff: [],
         };
@@ -229,38 +222,19 @@ export function calculateCampaignReport(bills: HistoryOrder[]): CampaignReport {
       // Theo NGƯỜI BẤM MÓN được ưu đãi (staffShares lưu lúc thanh toán; hóa đơn cũ: người bấm duy nhất / thu ngân)
       const shares = discountStaffShares(b, d as never);
       const staffNames = Array.from(new Set(shares.map((s) => s.n || s.u).filter(Boolean)));
-      // Số HĐ tính cho NGƯỜI BẤM KHUYẾN MÃI (appliedBy; khuyến mãi tự áp / hóa đơn cũ → thu ngân)
-      const counts = discountCountsBill(d);
-      const owner = counts ? discountApplier(b, d as never) : null;
-      let ownerSeen = false;
-      shares.forEach((sh, i) => {
-        const own = !!owner && sameStaff(sh, owner);
-        if (own) ownerSeen = true;
+      shares.forEach((sh, i) =>
         c!._staff.push({
           billId: b.id, billCode: b.billCode || b.orderCode || b.id, timestamp: getBillTimestamp(b), tableName: b.tableName || "",
           voucherCode: i === 0 ? voucher : "", discount: sh.amount, comboCount: sh.combo > 0 ? sh.combo : undefined, finalAmount,
-          staff: sh.n || sh.u, storeCode: b.storeCode, ownsBill: own,
-        });
-      });
-      if (owner && !ownerSeen) {
-        // Người bấm khuyến mãi không bấm món nào được giảm → vẫn có dòng (0đ) để tính Số HĐ
-        c._staff.push({
-          billId: b.id, billCode: b.billCode || b.orderCode || b.id, timestamp: getBillTimestamp(b), tableName: b.tableName || "",
-          voucherCode: "", discount: 0, finalAmount, staff: owner.n || owner.u, storeCode: b.storeCode, ownsBill: true,
-        });
-      }
+          staff: sh.n || sh.u, storeCode: b.storeCode,
+        }),
+      );
       c.totalDiscount += amount;
       totalDiscount += amount;
       if (comboCount > 0) {
         c.comboCount += comboCount;
         totalComboCount += comboCount;
       }
-      if (counts && !c._counted.has(b.id)) {
-        c._counted.add(b.id);
-        c.billCount += 1;
-        c.revenue += finalAmount;
-      }
-      if (counts) billCounted = true;
       if (voucher) {
         c.vouchersUsed += 1;
         vouchersUsed += 1;
@@ -286,9 +260,11 @@ export function calculateCampaignReport(bills: HistoryOrder[]): CampaignReport {
           staff: staffNames.join(", ") || b.cashierName || b.staffFullName || b.staffUsername || "",
           storeCode: b.storeCode,
         });
+        c.billCount += 1;
+        c.revenue += finalAmount;
       }
     }
-    if (billCounted) promoBills.set(b.id, finalAmount);
+    promoBills.set(b.id, finalAmount);
   }
 
   // Đổi điểm tích lũy: coi là một "chương trình" riêng trong báo cáo khuyến mãi (từ bill.pointsDiscount / pointsUsed)
@@ -303,7 +279,7 @@ export function calculateCampaignReport(bills: HistoryOrder[]): CampaignReport {
     if (!c) {
       c = {
         key: POINTS_ROW_KEY, campaignId: "", name: "Đổi điểm tích lũy", code: "DOI_DIEM", type: "POINTS", typeLabel: campaignTypeLabel("POINTS"),
-        billCount: 0, comboCount: 0, totalDiscount: 0, revenue: 0, vouchersUsed: 0, voucherCodes: [], bills: [], staffRows: [], pointsUsed: 0, _bills: new Map(), _counted: new Set(), _codes: new Set(), _staff: [],
+        billCount: 0, comboCount: 0, totalDiscount: 0, revenue: 0, vouchersUsed: 0, voucherCodes: [], bills: [], staffRows: [], pointsUsed: 0, _bills: new Map(), _codes: new Set(), _staff: [],
       };
       map.set(POINTS_ROW_KEY, c);
     }
@@ -324,8 +300,7 @@ export function calculateCampaignReport(bills: HistoryOrder[]): CampaignReport {
 
   const campaigns: (CampaignSummary & { _staff: CampaignBillRow[] })[] = Array.from(map.values())
     .map((c) => {
-      const { _bills, _counted, _codes, _staff, ...rest } = c;
-      void _counted;
+      const { _bills, _codes, _staff, ...rest } = c;
       const billRows = Array.from(_bills.values()).sort((a, b) => b.timestamp - a.timestamp);
       return {
         ...rest,

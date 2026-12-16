@@ -1,6 +1,10 @@
 /**
- * KHUYẾN MÃI TÍNH CHO NGƯỜI BẤM MÓN (không phải người thu tiền).
+ * BÁO CÁO KHUYẾN MÃI THEO NHÂN VIÊN:
+ *  - COMBO (Mua X tặng / giảm Y, vd combo bánh + nước): tính cho NGƯỜI BẤM MÓN ĐƯỢC GIẢM (cái bánh) — chi tiết bên dưới.
+ *  - Mọi khuyến mãi khác (mã khuyến mãi, giảm đơn, voucher, giảm tay…): cả khoản tính cho NGƯỜI BẤM KHUYẾN MÃI đó
+ *    (discount.appliedBy / appliedByName lưu lúc áp; khuyến mãi tự áp / hóa đơn cũ → thu ngân).
  *
+ * Combo:
  * Lúc thanh toán: mỗi khuyến mãi (combo, giảm món, tặng món, giảm hóa đơn…) được chia theo NGƯỜI BẤM các món nhận ưu đãi
  * → lưu vào discount.staffShares = [{ u: username, n: tên, amount: tiền giảm, combo: số combo }] (tổng amount = discount.amount).
  *   - Tiền giảm của từng dòng = phần chương trình đó giảm trên dòng (đã trừ giảm tay); giảm hóa đơn chia theo dòng như engine.
@@ -113,8 +117,8 @@ export function cashierOf(bill: HistoryOrder): LineStaff {
 }
 
 /**
- * NGƯỜI BẤM (chọn) KHUYẾN MÃI — "Số HĐ" của báo cáo khuyến mãi theo nhân viên tính cho người này (tiền giảm / combo vẫn
- * chia theo người bấm món). Lưu lúc áp: discount.appliedBy / appliedByName; khuyến mãi tự áp / hóa đơn cũ → thu ngân.
+ * NGƯỜI BẤM (chọn) KHUYẾN MÃI — khuyến mãi không phải combo tính cả khoản cho người này.
+ * Lưu lúc áp: discount.appliedBy / appliedByName; khuyến mãi tự áp / hóa đơn cũ → thu ngân.
  */
 export function discountApplier(bill: HistoryOrder, d: DiscountLike): LineStaff {
   const o = d as { appliedBy?: unknown; appliedByName?: unknown };
@@ -123,23 +127,22 @@ export function discountApplier(bill: HistoryOrder, d: DiscountLike): LineStaff 
   return u || n ? { u, n: n || u } : cashierOf(bill);
 }
 
-/** false = sau khi lọc theo nhân viên, khuyến mãi này không phải người đó bấm → không tính Số HĐ / lượt áp dụng */
-export function discountCountsBill(d: unknown): boolean {
-  return !(d && typeof d === "object" && (d as { countsBill?: unknown }).countsBill === false);
+/** Combo "Mua X tặng / giảm Y" (vd combo bánh + nước) — tính cho người bấm món được giảm */
+export function isComboDiscount(d: DiscountLike): boolean {
+  return String((d as { campaignType?: unknown }).campaignType ?? "").toUpperCase().replace(/[^A-Z]/g, "") === "BUYXGETY";
 }
 
-/** Cùng một nhân viên (theo username, không có thì theo tên) */
-export function sameStaff(a: LineStaff, b: LineStaff): boolean {
-  const au = a.u.trim().toLowerCase();
-  const bu = b.u.trim().toLowerCase();
-  if (au && bu) return au === bu;
-  const an = (a.n || a.u).trim().toLowerCase();
-  const bn = (b.n || b.u).trim().toLowerCase();
-  return !!an && an === bn;
-}
-
-/** Phần chia theo người bấm món của một khuyến mãi trên hóa đơn (hóa đơn cũ: người bấm duy nhất / thu ngân) */
+/**
+ * Khuyến mãi trên hóa đơn chia cho nhân viên nào: combo → người bấm món được giảm (staffShares; hóa đơn cũ: người bấm
+ * duy nhất / thu ngân); khuyến mãi khác → cả khoản cho người bấm khuyến mãi (hóa đơn cũ / tự áp: thu ngân).
+ */
 export function discountStaffShares(bill: HistoryOrder, d: DiscountLike): StaffShare[] {
+  if (!isComboDiscount(d)) {
+    const who = discountApplier(bill, d);
+    const amount = Math.max(0, Number(d.amount) || 0);
+    const combo = discountComboCount(d);
+    return amount > 0 || combo > 0 ? [{ u: who.u, n: who.n, amount, combo }] : [];
+  }
   const raw = (d as { staffShares?: unknown }).staffShares;
   const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? Object.values(raw as Record<string, unknown>) : [];
   const shares: StaffShare[] = [];
@@ -194,10 +197,8 @@ export function attributeBillsToStaff(bills: HistoryOrder[], matches: (s: LineSt
       const mine = discountStaffShares(b, d).filter(matches);
       const amount = mine.reduce((a, s) => a + s.amount, 0);
       const combo = mine.reduce((a, s) => a + s.combo, 0);
-      // Số HĐ / lượt áp dụng chỉ tính khi chính người này bấm khuyến mãi (giữ cả khi họ không bấm món nào được giảm)
-      const owner = discountCountsBill(d) && matches(discountApplier(b, d));
-      if (amount <= 0 && combo <= 0 && !owner) continue;
-      discounts.push({ ...d, amount, comboCount: combo > 0 ? combo : undefined, staffShares: mine, countsBill: owner });
+      if (amount <= 0 && combo <= 0) continue;
+      discounts.push({ ...d, amount, comboCount: combo > 0 ? combo : undefined, staffShares: mine });
     }
     const cashierMine = matches(cashierOf(b));
     const items = extractBillItems(b).filter((it) => {
