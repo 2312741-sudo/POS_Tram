@@ -316,9 +316,9 @@ export default function ReportsHubPage() {
   const chartData = useMemo(() => {
     switch (kind) {
       case "periodRevenue":
-        return calculateRevenueByPeriod(bills, "DAY").map((p) => ({ label: p.periodLabel, value: p.netRevenue }));
+        return calculateRevenueByPeriod(bills, "DAY").map((p) => ({ label: p.periodLabel, value: p.grossRevenue - p.discountAmount }));
       case "hourly":
-        return calculateHourlyReport(bills).filter((h) => h.billCount > 0).map((h) => ({ label: h.hourLabel, value: h.netRevenue }));
+        return calculateHourlyReport(bills).filter((h) => h.billCount > 0).map((h) => ({ label: h.hourLabel, value: h.grossRevenue - h.totalDiscount }));
       case "category":
         return calculateCategoryReport(bills, productsMap).slice(0, 12).map((c) => ({ label: c.category, value: c.netRevenue }));
       case "paymentMethods":
@@ -460,8 +460,8 @@ export default function ReportsHubPage() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
           <Kpi
             title="Doanh thu thuần" icon={Wallet} color="#7E2930"
-            value={loading ? "…" : formatVND(overview.netRevenue)} sub={`Gộp ${formatVND(overview.grossRevenue)}`}
-            delta={prevOverview ? percentChange(overview.netRevenue, prevOverview.netRevenue) : undefined}
+            value={loading ? "…" : formatVND(overview.afterDiscount)} sub={`Tổng doanh thu ${formatVND(overview.grossRevenue)} • Giảm ${formatVND(overview.totalDiscount)}`}
+            delta={prevOverview ? percentChange(overview.afterDiscount, prevOverview.afterDiscount) : undefined}
           />
           <Kpi
             title="Lợi nhuận gộp" icon={TrendingUp} color="#166534"
@@ -470,7 +470,7 @@ export default function ReportsHubPage() {
           />
           <Kpi
             title="Số hóa đơn" icon={ReceiptText} color="#1E40AF"
-            value={loading ? "…" : `${overview.paidBillsCount} đơn`} sub={`TB: ${formatVND(overview.avgRevenuePerPaidBill)}`}
+            value={loading ? "…" : `${overview.paidBillsCount} đơn`} sub={`TB thực thu: ${formatVND(overview.avgRevenuePerPaidBill)}`}
             delta={prevOverview ? percentChange(overview.paidBillsCount, prevOverview.paidBillsCount) : undefined}
           />
           <Kpi

@@ -7,7 +7,7 @@
  * Nhóm theo campaignId → promoId → mã (programCode/promoCode) → tên.
  */
 import { discountStaffShares, discountComboCount } from "./promo-attribution";
-import { deduplicateBills, getBillTimestamp, type HistoryOrder } from "./reports";
+import { deduplicateBills, getBillTimestamp, isRevenueBill, type HistoryOrder } from "./reports";
 
 export interface CampaignBillRow {
   billId: string;
@@ -182,7 +182,7 @@ export function calculateCampaignReport(bills: HistoryOrder[]): CampaignReport {
   let totalComboCount = 0;
 
   for (const b of deduplicateBills(bills)) {
-    if (String(b.status || "PAID").toUpperCase() !== "PAID") continue;
+    if (!isRevenueBill(b)) continue;
     const discounts = discountsOf(b);
     if (discounts.length === 0) continue;
     const finalAmount = Number(b.finalAmount != null ? b.finalAmount : b.totalAmount || 0) || 0;
@@ -270,7 +270,7 @@ export function calculateCampaignReport(bills: HistoryOrder[]): CampaignReport {
   // Đổi điểm tích lũy: coi là một "chương trình" riêng trong báo cáo khuyến mãi (từ bill.pointsDiscount / pointsUsed)
   let pointsUsedTotal = 0;
   for (const b of deduplicateBills(bills)) {
-    if (String(b.status || "PAID").toUpperCase() !== "PAID") continue;
+    if (!isRevenueBill(b)) continue;
     const pDisc = Math.max(0, Number(b.pointsDiscount) || 0);
     const pUsed = Math.max(0, Math.trunc(Number(b.pointsUsed) || 0));
     if (pDisc <= 0 && pUsed <= 0) continue;

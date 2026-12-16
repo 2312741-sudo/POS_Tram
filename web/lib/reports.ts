@@ -739,22 +739,34 @@ export function billItemDiscount(bill: HistoryOrder): number {
   return total > 0 ? Math.min(total, line + promo) : line + promo;
 }
 
-/** Tổng giảm giá của hóa đơn (totalDiscount → discountAmount) */
+/**
+ * Tổng giảm giá của hóa đơn (totalDiscount → discountAmount). Hóa đơn cũ thiếu cả hai: cộng giảm trên dòng món
+ * + giảm giá đơn (billDiscounts / discounts) + đổi điểm. MỌI báo cáo dùng chung hàm này để các con số khớp nhau.
+ */
 export function billTotalDiscount(bill: HistoryOrder): number {
   const v = bill.totalDiscount != null ? bill.totalDiscount : bill.discountAmount;
-  return Math.max(0, Number(v || 0));
-}
-
-/**
- * Tổng giảm giá dùng cho báo cáo theo món: totalDiscount / discountAmount; hóa đơn cũ thiếu cả hai thì cộng
- * giảm trên dòng món + giảm giá đơn (billDiscounts / discounts) + đổi điểm (khớp Báo cáo tổng quan).
- */
-export function billReportTotalDiscount(bill: HistoryOrder): number {
-  if (bill.totalDiscount != null || bill.discountAmount != null) return billTotalDiscount(bill);
+  if (v != null) return Math.max(0, Number(v) || 0);
   const order = bill.billDiscounts != null
     ? Number(bill.billDiscounts) || 0
     : Array.isArray(bill.discounts) ? bill.discounts.reduce((s, d) => s + (Number(d.amount || 0) || 0), 0) : 0;
   return billLineDiscount(bill) + Math.max(0, order) + Math.max(0, Number(bill.pointsDiscount || 0) || 0);
+}
+
+/** Doanh thu thuần của hóa đơn (Net sale) = Tổng doanh thu − Tổng giảm giá (chưa gồm VAT) */
+export function billNetSale(bill: HistoryOrder): number {
+  return Math.max(0, billSubTotal(bill) - billTotalDiscount(bill));
+}
+
+/** Thực thu của hóa đơn = finalAmount (doanh thu thuần + VAT) */
+export function billFinalAmount(bill: HistoryOrder): number {
+  if (bill.finalAmount != null) return Number(bill.finalAmount) || 0;
+  if (bill.totalAmount != null) return Number(bill.totalAmount) || 0;
+  return billNetSale(bill) + (Number(bill.vatAmount || 0) || 0);
+}
+
+/** Tổng giảm giá dùng cho báo cáo theo món (= billTotalDiscount, giữ tên cũ) */
+export function billReportTotalDiscount(bill: HistoryOrder): number {
+  return billTotalDiscount(bill);
 }
 
 /** Giảm giá cấp ĐƠN (voucher / chiến dịch / điểm / thủ công) = tổng giảm − giảm theo món, không âm */
@@ -803,54 +815,36 @@ export function calculateOverviewReport(bills: HistoryOrder[], refundAmountParam
   let totalCostPrice = 0;
 
   for (const b of deduped) {
-    const status = (b.status || "PAID").toUpperCase();
+    const status = billStatusOf(b);
     if (status === "PAID") {
       paidBillsCount++;
       totalGuests += Number(b.guestCount || 0);
 
-      const bSubTotal = Number(b.subTotal != null ? b.subTotal : (b.totalAmount || 0));
+      const bSubTotal = billSubTotal(b);
       grossRevenue += bSubTotal;
 
-      // Giảm giá món = giảm tay trên dòng món + khuyến mãi theo món (combo, tặng / giảm món, đồng giá)
-      const bPromoItem = billPromoItemDiscount(b);
-      let bItemDisc = 0;
-      if (b.itemDiscounts != null) {
-        bItemDisc = Number(b.itemDiscounts);
-      } else {
-        const items = extractBillItems(b);
-        bItemDisc = items.reduce((sum, it) => sum + itemLineDiscount(it), 0);
-      }
-      bItemDisc += bPromoItem;
-      itemDiscounts += bItemDisc;
-
-      // Giảm giá đơn / Voucher (bỏ phần khuyến mãi theo món đã xếp vào giảm giá món)
-      let bBillDisc = 0;
-      if (b.billDiscounts != null) {
-        bBillDisc = Number(b.billDiscounts);
-      } else if (Array.isArray(b.discounts)) {
-        bBillDisc = b.discounts.reduce((sum, d) => sum + Number(d.amount || 0), 0);
-      }
-      bBillDisc = Math.max(0, bBillDisc - bPromoItem);
-      billDiscounts += bBillDisc;
-
-      // Giảm giá điểm
-      const bPointsDisc = Number(b.pointsDiscount || 0);
-      pointsDiscounts += bPointsDisc;
-
-      // Tổng giảm giá
-      const bTotDisc = Number(b.totalDiscount != null ? b.totalDiscount : (bItemDisc + bBillDisc + bPointsDisc));
+      // Tổng giảm giá và 3 phần của nó (luôn cộng lại đúng bằng tổng):
+      //  - giảm giá món = giảm tay trên dòng món + khuyến mãi theo món (combo, tặng / giảm món, đồng giá)
+      //  - đổi điểm
+      //  - giảm giá đơn / voucher = phần còn lại
+      const bTotDisc = billTotalDiscount(b);
       totalDiscount += bTotDisc;
+      const bItemDisc = billItemDiscount(b);
+      const bPointsDisc = billPointsDiscount(b);
+      itemDiscounts += bItemDisc;
+      pointsDiscounts += bPointsDisc;
+      billDiscounts += Math.max(0, bTotDisc - bItemDisc - bPointsDisc);
 
-      // Sau giảm giá
-      const bAfterDisc = Number(b.afterDiscount != null ? b.afterDiscount : Math.max(0, bSubTotal - bTotDisc));
+      // Doanh thu thuần (Net sale) = Tổng doanh thu − Tổng giảm giá
+      const bAfterDisc = Math.max(0, bSubTotal - bTotDisc);
       afterDiscount += bAfterDisc;
 
       // VAT
       const bVat = Number(b.vatAmount || 0);
       vatTotal += bVat;
 
-      // Doanh thu thuần
-      const bFinal = Number(b.finalAmount != null ? b.finalAmount : (bAfterDisc + bVat));
+      // Thực thu (doanh thu thuần + VAT)
+      const bFinal = billFinalAmount(b);
       netRevenue += bFinal;
 
       // Giá vốn (COGS)
@@ -916,7 +910,7 @@ export function calculateRevenueByPeriod(
   period: PeriodType = "DAY"
 ): PeriodRevenueItem[] {
   const deduped = deduplicateBills(bills);
-  const paidBills = deduped.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
+  const paidBills = deduped.filter((b) => isRevenueBill(b));
 
   const groups = new Map<string, {
     periodKey: string;
@@ -985,11 +979,11 @@ export function calculateRevenueByPeriod(
 
     const entry = groups.get(key)!;
     entry.billCount += 1;
-    entry.grossRevenue += Number(b.subTotal != null ? b.subTotal : (b.totalAmount || 0));
-    entry.discountAmount += Number(b.totalDiscount != null ? b.totalDiscount : (b.discountAmount || 0));
+    entry.grossRevenue += billSubTotal(b);
+    entry.discountAmount += billTotalDiscount(b);
     entry.vatAmount += Number(b.vatAmount || 0);
 
-    const bFinal = Number(b.finalAmount != null ? b.finalAmount : (b.totalAmount || 0));
+    const bFinal = billFinalAmount(b);
     entry.netRevenue += bFinal;
 
     const portions = billPaymentPortions(b);
@@ -1024,7 +1018,7 @@ export function calculateCategoryReport(
   productsMap?: Record<string | number, ProductLookup>
 ): CategoryReportItem[] {
   const deduped = deduplicateBills(bills);
-  const paidBills = deduped.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
+  const paidBills = deduped.filter((b) => isRevenueBill(b));
 
   const catMap = new Map<string, {
     category: string;
@@ -1101,7 +1095,7 @@ export function calculateProductReport(
   productsMap?: Record<string | number, ProductLookup>
 ): ProductReportItem[] {
   const deduped = deduplicateBills(bills);
-  const paidBills = deduped.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
+  const paidBills = deduped.filter((b) => isRevenueBill(b));
 
   const prodMap = new Map<string, {
     productId: number | string;
@@ -1218,7 +1212,7 @@ export function calculateProductReport(
  */
 export function calculateStaffPerformance(bills: HistoryOrder[]): StaffPerformanceResult {
   const deduped = deduplicateBills(bills);
-  const paidBills = deduped.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
+  const paidBills = deduped.filter((b) => isRevenueBill(b));
 
   const orderStaffMap = new Map<string, StaffOrderPerformanceItem>();
   const cashierStaffMap = new Map<string, StaffCashierPerformanceItem>();
@@ -1266,7 +1260,7 @@ export function calculateStaffPerformance(bills: HistoryOrder[]): StaffPerforman
 
     const ce = cashierStaffMap.get(cKey)!;
     ce.billCount += 1;
-    ce.netRevenue += Number(b.finalAmount != null ? b.finalAmount : (b.totalAmount || 0));
+    ce.netRevenue += billFinalAmount(b);
   }
 
   const orderStaff = Array.from(orderStaffMap.values()).sort((a, b) => b.netRevenue - a.netRevenue);
@@ -1280,7 +1274,7 @@ export function calculateStaffPerformance(bills: HistoryOrder[]): StaffPerforman
  */
 export function calculateHourlyReport(bills: HistoryOrder[]): HourlyReportItem[] {
   const deduped = deduplicateBills(bills);
-  const paidBills = deduped.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
+  const paidBills = deduped.filter((b) => isRevenueBill(b));
 
   const hours: HourlyReportItem[] = Array.from({ length: 24 }, (_, i) => ({
     hour: i,
@@ -1299,10 +1293,10 @@ export function calculateHourlyReport(bills: HistoryOrder[]): HourlyReportItem[]
     const d = getUTC7Date(ts);
     const h = d.getUTCHours();
 
-    const gross = Number(b.subTotal != null ? b.subTotal : (b.totalAmount || 0));
-    const disc = Number(b.totalDiscount != null ? b.totalDiscount : (b.discountAmount || 0));
+    const gross = billSubTotal(b);
+    const disc = billTotalDiscount(b);
     const vat = Number(b.vatAmount || 0);
-    const net = Number(b.finalAmount != null ? b.finalAmount : (b.totalAmount || 0));
+    const net = billFinalAmount(b);
 
     hours[h].billCount += 1;
     hours[h].grossRevenue += gross;
@@ -1335,7 +1329,7 @@ export function paymentBucket(method: unknown): PayBucket {
  */
 export function billPaymentPortions(b: HistoryOrder): Record<PayBucket, number> {
   const out: Record<PayBucket, number> = { CASH: 0, TRANSFER_QR: 0, CARD: 0 };
-  const finalA = Number(b.finalAmount != null ? b.finalAmount : (b.totalAmount || 0)) || 0;
+  const finalA = billFinalAmount(b);
   const rawSplits: unknown = b.paymentSplits;
   const list = Array.isArray(rawSplits) ? rawSplits : rawSplits && typeof rawSplits === "object" ? Object.values(rawSplits) : [];
   const splits = (list as Array<{ method: string; amount: number }>).filter((sp) => sp && Number(sp.amount) > 0);
@@ -1367,7 +1361,7 @@ export function isMixedPayment(b: HistoryOrder): boolean {
  */
 export function calculatePaymentMethodsReport(bills: HistoryOrder[]): Record<string, PaymentMethodSummary> {
   const deduped = deduplicateBills(bills);
-  const paidBills = deduped.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
+  const paidBills = deduped.filter((b) => isRevenueBill(b));
 
   const result: Record<string, PaymentMethodSummary> = {
     CASH: { billCount: 0, grossRevenue: 0, totalDiscount: 0, vatAmount: 0, finalAmount: 0 },
@@ -1378,26 +1372,33 @@ export function calculatePaymentMethodsReport(bills: HistoryOrder[]): Record<str
   let totalAll = 0;
 
   for (const b of paidBills) {
-    const gross = Number(b.subTotal != null ? b.subTotal : (b.totalAmount || 0));
-    const disc = Number(b.totalDiscount != null ? b.totalDiscount : (b.discountAmount || 0));
+    const gross = billSubTotal(b);
+    const disc = billTotalDiscount(b);
     const vat = Number(b.vatAmount || 0);
-    const finalA = Number(b.finalAmount != null ? b.finalAmount : (b.totalAmount || 0));
+    const finalA = billFinalAmount(b);
     const portions = billPaymentPortions(b);
     const parts = (Object.keys(portions) as PayBucket[]).filter((k) => portions[k] > 0);
     if (parts.length === 0) parts.push(paymentBucket(b.paymentMethod));
 
-    for (const pm of parts) {
+    // Hóa đơn hỗn hợp: tiền hàng / giảm giá / VAT chia theo tỷ lệ tiền thu của từng phương thức;
+    // phần làm tròn dồn vào phương thức cuối để tổng các phương thức = đúng số của hóa đơn
+    let accGross = 0, accDisc = 0, accVat = 0;
+    parts.forEach((pm, i) => {
       if (!result[pm]) {
         result[pm] = { billCount: 0, grossRevenue: 0, totalDiscount: 0, vatAmount: 0, finalAmount: 0 };
       }
-      // Hóa đơn hỗn hợp: tiền hàng / giảm giá / VAT chia theo tỷ lệ tiền thu của từng phương thức
-      const share = parts.length === 1 ? 1 : finalA > 0 ? portions[pm] / finalA : 0;
+      const last = i === parts.length - 1;
+      const share = parts.length === 1 ? 1 : finalA > 0 ? portions[pm] / finalA : 1 / parts.length;
+      const g = last ? gross - accGross : Math.round(gross * share);
+      const d = last ? disc - accDisc : Math.round(disc * share);
+      const v = last ? vat - accVat : Math.round(vat * share);
+      accGross += g; accDisc += d; accVat += v;
       result[pm].billCount += 1;
-      result[pm].grossRevenue += Math.round(gross * share);
-      result[pm].totalDiscount += Math.round(disc * share);
-      result[pm].vatAmount += Math.round(vat * share);
+      result[pm].grossRevenue += g;
+      result[pm].totalDiscount += d;
+      result[pm].vatAmount += v;
       result[pm].finalAmount += parts.length === 1 ? finalA : portions[pm];
-    }
+    });
     totalAll += finalA;
   }
 
@@ -1416,7 +1417,7 @@ export function calculatePromotionsReport(
   campaignsMap?: Record<string, string>
 ): PromotionsReportResult {
   const deduped = deduplicateBills(bills);
-  const paidBills = deduped.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
+  const paidBills = deduped.filter((b) => isRevenueBill(b));
 
   const promoMap = new Map<string, CampaignReportItem>();
   let totalDiscountAmount = 0;
@@ -1583,7 +1584,7 @@ export function calculateCashShiftReport(
       return shift.openedAt <= bTime && bTime <= closeT;
     });
 
-    const paidBills = shiftBills.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
+    const paidBills = shiftBills.filter((b) => isRevenueBill(b));
     const refundedBills = shiftBills.filter((b) => (b.status || "").toUpperCase() === "REFUNDED");
 
     let cashSales = 0;
@@ -1607,7 +1608,7 @@ export function calculateCashShiftReport(
         }
       } else {
         const pm = (b.paymentMethod || "CASH").toUpperCase();
-        const amt = Number(b.finalAmount != null ? b.finalAmount : (b.totalAmount || 0));
+        const amt = billFinalAmount(b);
         if (pm === "CASH" || pm.includes("TIỀN MẶT")) {
           cashSales += amt;
         } else if (pm === "TRANSFER_QR" || pm === "TRANSFER" || pm.includes("CHUYỂN")) {
@@ -1724,7 +1725,7 @@ export function generateEndOfDayZReport(
   options?: { date?: string; storeCode?: string; storeName?: string }
 ): EndOfDayReportData {
   const deduped = deduplicateBills(bills);
-  const paidBills = deduped.filter((b) => (b.status || "PAID").toUpperCase() === "PAID");
+  const paidBills = deduped.filter((b) => isRevenueBill(b));
   const refundedBills = deduped.filter((b) => (b.status || "").toUpperCase() === "REFUNDED");
 
   // Tab 1: Tổng hợp
@@ -1757,7 +1758,7 @@ export function generateEndOfDayZReport(
     }
     const ze = zoneMap.get(z)!;
     ze.billCount += 1;
-    ze.netRevenue += Number(b.finalAmount != null ? b.finalAmount : (b.totalAmount || 0));
+    ze.netRevenue += billFinalAmount(b);
   }
 
   // Preserve ordering or sort by netRevenue desc

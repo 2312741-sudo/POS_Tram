@@ -464,7 +464,7 @@ export default function ProductSalesReportPage() {
         </div>
 
         <div style={{ padding: "16px", background: "var(--surface)", borderRadius: "14px", border: "1px solid var(--border)", boxShadow: "0 2px 6px rgba(0,0,0,0.02)" }}>
-          <div style={{ fontSize: "12px", color: "var(--subtext)", fontWeight: "600" }}>Doanh thu thực tế</div>
+          <div style={{ fontSize: "12px", color: "var(--subtext)", fontWeight: "600" }}>Doanh thu thuần</div>
           <div style={{ fontSize: "22px", fontWeight: "800", color: "var(--primary)", marginTop: "4px" }}>
             {formatVND(totalNetRevenue)}
           </div>
@@ -593,7 +593,7 @@ export default function ProductSalesReportPage() {
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>SL bán</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng doanh thu</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Giảm giá (món + đơn)</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thực tế</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thuần</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Giá vốn / ly</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Lợi nhuận gộp</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tỷ suất LN</th>
@@ -667,7 +667,7 @@ export default function ProductSalesReportPage() {
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Số lượng bán</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng doanh thu</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Giảm giá (món + đơn)</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thực tế</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thuần</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Giá vốn (COGS)</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Lợi nhuận gộp</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tỷ suất LN (%)</th>
@@ -735,7 +735,7 @@ export default function ProductSalesReportPage() {
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Số lượng bán</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Giá bán bình quân</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Giá vốn bình quân</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thực tế</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thuần</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng giá vốn (COGS)</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Lợi nhuận gộp</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tỷ suất LN (%)</th>

@@ -703,7 +703,7 @@ export default function EndOfDayReportPage() {
                 </span>
               </div>
               <div style={{ fontSize: "13px", color: "var(--subtext)", marginTop: "6px" }}>
-                Công thức: <strong>Tổng doanh thu</strong> ({formatVND(zReport.tab1_tongHop.netRevenue)}) + <strong>Đơn đang phục vụ</strong> ({formatVND(servingMetrics.estimatedRevenue)} từ {servingMetrics.tableCount} bàn)
+                Công thức: <strong>Thực thu</strong> ({formatVND(zReport.tab1_tongHop.netRevenue)}) + <strong>Đơn đang phục vụ</strong> ({formatVND(servingMetrics.estimatedRevenue)} từ {servingMetrics.tableCount} bàn)
               </div>
             </div>
             <div style={{ textAlign: "right" }}>
@@ -711,7 +711,7 @@ export default function EndOfDayReportPage() {
                 {formatVND(zReport.tab1_tongHop.netRevenue + servingMetrics.estimatedRevenue)}
               </div>
               <div style={{ fontSize: "12px", color: "var(--muted)", fontWeight: "600" }}>
-                Tổng doanh thu thực tế + Giá trị bàn đang sử dụng
+                Thực thu + Giá trị bàn đang sử dụng
               </div>
             </div>
           </div>
@@ -732,20 +732,20 @@ export default function EndOfDayReportPage() {
               </div>
               <div style={{ display: "flex", flexDirection: "column" }}>
                 <ReportRow
-                  label="Doanh thu tổng (thực nhận)"
+                  label="Thực thu (tiền khách trả)"
                   value={formatVND(zReport.tab1_tongHop.netRevenue)}
-                  subtitle={`Đã trừ mọi giảm giá / khuyến mãi • gồm ${formatVND(zReport.tab1_tongHop.vatTotal)} tiền thuế VAT`}
+                  subtitle={`Doanh thu thuần + ${formatVND(zReport.tab1_tongHop.vatTotal)} tiền thuế VAT`}
                   valueColor="#7E2930"
                   isBold
                 />
-                <ReportRow label="Tổng tiền hàng (trước giảm giá)" value={formatVND(zReport.tab1_tongHop.grossRevenue)} />
-                <ReportRow label="Tổng giảm giá món" value={formatVND(zReport.tab1_tongHop.itemDiscounts)} />
-                <ReportRow label="Tổng giảm giá hóa đơn / Điểm" value={formatVND(zReport.tab1_tongHop.billDiscounts)} />
-                <ReportRow label="Tổng tiền giảm giá" value={formatVND(zReport.tab1_tongHop.totalDiscount)} valueColor="#C93B2B" isBold />
-                <ReportRow label="Doanh thu sau giảm giá (Pre-VAT)" value={formatVND(zReport.tab1_tongHop.afterDiscount)} />
+                <ReportRow label="Tổng doanh thu (Gross sale)" subtitle="Trước giảm giá" value={formatVND(zReport.tab1_tongHop.grossRevenue)} />
+                <ReportRow label="Giảm giá món" value={formatVND(zReport.tab1_tongHop.itemDiscounts)} />
+                <ReportRow label="Giảm giá đơn / voucher / đổi điểm" value={formatVND(zReport.tab1_tongHop.billDiscounts)} />
+                <ReportRow label="Tổng giảm giá" value={formatVND(zReport.tab1_tongHop.totalDiscount)} valueColor="#C93B2B" isBold />
+                <ReportRow label="Doanh thu thuần (Net sale)" subtitle="Tổng doanh thu − Tổng giảm giá" value={formatVND(zReport.tab1_tongHop.afterDiscount)} valueColor="#7E2930" isBold />
                 <ReportRow
                   label="Doanh thu ước tính cả ngày"
-                  subtitle="Tổng doanh thu + Đơn đang phục vụ"
+                  subtitle="Thực thu + Đơn đang phục vụ"
                   value={formatVND(zReport.tab1_tongHop.netRevenue + servingMetrics.estimatedRevenue)}
                   valueColor="#C47820"
                   isBold
@@ -753,8 +753,8 @@ export default function EndOfDayReportPage() {
                 <ReportRow label="Thu khác" value="0đ" />
                 <ReportRow label="Trả hàng / Hoàn tiền" value={formatVND(zReport.tab1_tongHop.refundAmount)} valueColor="#C93B2B" />
                 <ReportRow
-                  label="Doanh thu thực thu cuối ngày"
-                  subtitle="Doanh thu thuần trừ tiền hoàn trả"
+                  label="Thực thu cuối ngày"
+                  subtitle="Thực thu trừ tiền hoàn trả"
                   value={formatVND(zReport.tab1_tongHop.netRevenueWithoutRefund)}
                   isBold
                   valueColor="#146A65"
@@ -820,7 +820,7 @@ export default function EndOfDayReportPage() {
                 <div style={{ display: "flex", flexDirection: "column" }}>
                   <ReportRow label="Số hóa đơn hoàn tất" value={`${zReport.tab1_tongHop.paidBillsCount} đơn`} isBold />
                   <ReportRow label="Số khách phục vụ" value={`${zReport.tab1_tongHop.totalGuests} người`} />
-                  <ReportRow label="Doanh thu TB / Đơn" value={formatVND(zReport.tab1_tongHop.avgRevenuePerBill)} isBold />
+                  <ReportRow label="Thực thu TB / Đơn" value={formatVND(zReport.tab1_tongHop.avgRevenuePerBill)} isBold />
                 </div>
                 {/* Chuyển sang danh sách hóa đơn (Giao dịch / Hóa đơn) */}
                 <Link
@@ -1337,7 +1337,7 @@ export default function EndOfDayReportPage() {
                       color: productViewMode === "AMOUNT" ? "var(--primary)" : "var(--subtext)",
                     }}
                   >
-                    Doanh thu
+                    Doanh thu thuần
                   </th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>
                     Tỷ trọng ({productViewMode === "AMOUNT" ? "Doanh thu" : "Số lượng"})
@@ -1423,7 +1423,7 @@ export default function EndOfDayReportPage() {
                 <tr style={{ borderBottom: "2px solid var(--border)", color: "var(--subtext)" }}>
                   <th style={{ padding: "10px 12px" }}>Khu vực</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Số lượt hóa đơn</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng doanh thu</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Thực thu</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tỷ trọng</th>
                 </tr>
               </thead>

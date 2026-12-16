@@ -432,8 +432,8 @@ export default function RevenuePage() {
             </div>
             <div>
               <div style={{ fontSize: "17px", fontWeight: "800", color: "var(--text)" }}>{formatVND(summaryTotals.totalNet)}</div>
-              <div style={{ fontSize: "12px", fontWeight: "600", color: "var(--subtext)" }}>Doanh thu thuần</div>
-              <div style={{ fontSize: "11px", color: "var(--muted)" }}>{summaryTotals.totalBills} đơn đã thu</div>
+              <div style={{ fontSize: "12px", fontWeight: "600", color: "var(--subtext)" }}>Thực thu</div>
+              <div style={{ fontSize: "11px", color: "var(--muted)" }}>{summaryTotals.totalBills} đơn đã thu • Doanh thu thuần {formatVND(summaryTotals.totalGross - summaryTotals.totalDiscount)}</div>
             </div>
           </div>
         </div>
@@ -606,8 +606,9 @@ export default function RevenuePage() {
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Số đơn</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng doanh thu</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Giảm giá</th>
-                <th style={{ padding: "10px 12px", textAlign: "right" }}>Tiền thuế VAT</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thuần</th>
+                <th style={{ padding: "10px 12px", textAlign: "right" }}>Tiền thuế VAT</th>
+                <th style={{ padding: "10px 12px", textAlign: "right" }}>Thực thu</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Tiền mặt</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Chuyển khoản</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Thẻ POS</th>
@@ -617,7 +618,7 @@ export default function RevenuePage() {
             <tbody>
               {periodItems.length === 0 ? (
                 <tr>
-                  <td colSpan={10} style={{ textAlign: "center", padding: "32px", color: "var(--muted)" }}>
+                  <td colSpan={11} style={{ textAlign: "center", padding: "32px", color: "var(--muted)" }}>
                     Không có bản ghi doanh thu nào trong kỳ này
                   </td>
                 </tr>
@@ -632,6 +633,7 @@ export default function RevenuePage() {
                     <td style={{ padding: "10px 12px", textAlign: "right", color: item.discountAmount > 0 ? "#C93B2B" : "var(--muted)" }}>
                       {formatVND(item.discountAmount)}
                     </td>
+                    <td style={{ padding: "10px 12px", textAlign: "right", fontWeight: "700" }}>{formatVND(item.grossRevenue - item.discountAmount)}</td>
                     <td style={{ padding: "10px 12px", textAlign: "right" }}>{formatVND(item.vatAmount)}</td>
                     <td style={{ padding: "10px 12px", textAlign: "right", fontWeight: "800", color: "var(--primary)", background: "var(--primary-light)" }}>
                       {formatVND(item.netRevenue)}
@@ -659,6 +661,7 @@ export default function RevenuePage() {
                   <td style={{ padding: "12px", textAlign: "right" }}>{formatNumber(summaryTotals.totalBills)}</td>
                   <td style={{ padding: "12px", textAlign: "right" }}>{formatVND(summaryTotals.totalGross)}</td>
                   <td style={{ padding: "12px", textAlign: "right", color: "#C93B2B" }}>{formatVND(summaryTotals.totalDiscount)}</td>
+                  <td style={{ padding: "12px", textAlign: "right" }}>{formatVND(summaryTotals.totalGross - summaryTotals.totalDiscount)}</td>
                   <td style={{ padding: "12px", textAlign: "right" }}>{formatVND(summaryTotals.totalVat)}</td>
                   <td style={{ padding: "12px", textAlign: "right", color: "var(--primary)" }}>{formatVND(summaryTotals.totalNet)}</td>
                   <td style={{ padding: "12px", textAlign: "right", color: "var(--success)" }}>{formatVND(summaryTotals.totalCash)}</td>

@@ -411,10 +411,10 @@ export default function AnalyticsPage() {
             <DollarSign size={18} color="#7E2930" />
           </div>
           <div style={{ fontSize: "24px", fontWeight: "800", color: "var(--primary)", marginTop: "8px" }}>
-            {formatVND(overviewReport.netRevenue)}
+            {formatVND(overviewReport.afterDiscount)}
           </div>
           <div style={{ fontSize: "12px", color: "var(--subtext)", marginTop: "4px" }}>
-            Gộp: {formatVND(overviewReport.grossRevenue)}
+            Tổng doanh thu: {formatVND(overviewReport.grossRevenue)} • Thực thu: {formatVND(overviewReport.netRevenue)}
           </div>
         </div>
 
@@ -529,20 +529,20 @@ export default function AnalyticsPage() {
                 { stt: 4, name: "Số hóa đơn hoàn tiền (REFUNDED)", val: formatNumber(overviewReport.refundedBillsCount), note: "Hóa đơn hoàn tiền cho khách" },
                 { stt: 5, name: "Tổng số lượt khách phục vụ", val: formatNumber(overviewReport.totalGuests) + " khách", note: "Tổng số lượng khách tại bàn" },
                 { stt: 6, name: "Tổng doanh thu (Gross sale)", val: formatVND(overviewReport.grossRevenue), note: "Tổng tiền hàng theo menu trước giảm giá" },
-                { stt: 7, name: "Giảm giá theo từng món (Item Discount)", val: formatVND(overviewReport.itemDiscounts), note: "Chiết khấu trực tiếp trên món ăn" },
-                { stt: 8, name: "Giảm giá hóa đơn (Bill Discount / Voucher)", val: formatVND(overviewReport.billDiscounts), note: "Khuyến mãi voucher hoặc chiết khấu % tổng đơn" },
+                { stt: 7, name: "Giảm giá món (Item Discount)", val: formatVND(overviewReport.itemDiscounts), note: "Giảm trực tiếp trên món + khuyến mãi theo món" },
+                { stt: 8, name: "Giảm giá đơn / voucher (Bill Discount)", val: formatVND(overviewReport.billDiscounts), note: "Khuyến mãi voucher hoặc chiết khấu % tổng đơn" },
                 { stt: 9, name: "Giảm giá đổi điểm tích lũy", val: formatVND(overviewReport.pointsDiscounts), note: "Trừ điểm thưởng thành viên" },
-                { stt: 10, name: "Tổng giá trị giảm giá (Total Discount)", val: formatVND(overviewReport.totalDiscount), note: "Món + Hóa đơn + Đổi điểm" },
-                { stt: 11, name: "Doanh thu sau giảm giá (After Discount)", val: formatVND(overviewReport.afterDiscount), note: "Tổng doanh thu - Tổng giảm giá" },
+                { stt: 10, name: "Tổng giảm giá (Total Discount)", val: formatVND(overviewReport.totalDiscount), note: "Giảm món + Giảm đơn + Đổi điểm" },
+                { stt: 11, name: "Doanh thu thuần (Net sale)", val: formatVND(overviewReport.afterDiscount), note: "Tổng doanh thu − Tổng giảm giá" },
                 { stt: 12, name: "Tổng thuế giá trị gia tăng (VAT)", val: formatVND(overviewReport.vatTotal), note: "Thuế GTGT ghi nhận trên bill" },
-                { stt: 13, name: "Doanh thu thuần (Net sale)", val: formatVND(overviewReport.netRevenue), note: "Doanh thu sau giảm giá + Thuế VAT" },
+                { stt: 13, name: "Thực thu", val: formatVND(overviewReport.netRevenue), note: "Doanh thu thuần + Thuế VAT (tiền khách trả)" },
                 { stt: 14, name: "Tiền hoàn trả lại khách (Refund)", val: formatVND(overviewReport.refundAmount), note: "Số tiền đã trả lại cho các đơn hoàn" },
-                { stt: 15, name: "Doanh thu thuần sau hoàn trả", val: formatVND(overviewReport.netRevenueWithoutRefund), note: "Doanh thu thuần - Tiền hoàn trả" },
-                { stt: 16, name: "Giá trị trung bình / đơn hoàn tất", val: formatVND(overviewReport.avgRevenuePerPaidBill), note: "Doanh thu thuần / Số đơn PAID" },
+                { stt: 15, name: "Thực thu sau hoàn trả", val: formatVND(overviewReport.netRevenueWithoutRefund), note: "Thực thu − Tiền hoàn trả" },
+                { stt: 16, name: "Thực thu trung bình / đơn hoàn tất", val: formatVND(overviewReport.avgRevenuePerPaidBill), note: "Thực thu / Số đơn hoàn tất" },
                 { stt: 17, name: "Tổng giá trị thất thoát đơn hủy", val: formatVND(overviewReport.cancelledTotalValue), note: "Giá trị hàng của các đơn bị hủy" },
                 { stt: 18, name: "Tổng giá vốn hàng bán (COGS)", val: formatVND(overviewReport.totalCostPrice), note: "Giá vốn thực tế của các sản phẩm đã bán" },
-                { stt: 19, name: "Lợi nhuận gộp (Gross Profit)", val: formatVND(overviewReport.grossProfit), note: "Doanh thu sau giảm giá - Tổng giá vốn" },
-                { stt: 20, name: "Tỷ suất lợi nhuận gộp (%)", val: `${overviewReport.grossProfitMarginPercent}%`, note: "Lợi nhuận gộp / Doanh thu sau giảm giá" },
+                { stt: 19, name: "Lợi nhuận gộp (Gross Profit)", val: formatVND(overviewReport.grossProfit), note: "Doanh thu thuần − Tổng giá vốn" },
+                { stt: 20, name: "Tỷ suất lợi nhuận gộp (%)", val: `${overviewReport.grossProfitMarginPercent}%`, note: "Lợi nhuận gộp / Doanh thu thuần" },
               ].map((row) => (
                 <tr key={row.stt} style={{ borderBottom: "1px solid #F0ECE1" }}>
                   <td style={{ padding: "10px 12px", color: "var(--muted)" }}>{row.stt}</td>
@@ -588,7 +588,7 @@ export default function AnalyticsPage() {
                   tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`}
                 />
                 <Tooltip
-                  formatter={(value) => [formatVND(Number(value)), "Doanh thu thuần"]}
+                  formatter={(value) => [formatVND(Number(value)), "Thực thu"]}
                   labelFormatter={(label) => `Khung giờ: ${label}`}
                 />
                 <Bar dataKey="netRevenue" fill="#7E2930" radius={[4, 4, 0, 0]} maxBarSize={28} />
@@ -614,8 +614,9 @@ export default function AnalyticsPage() {
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Số hóa đơn</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng doanh thu</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng giảm giá</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Thuế VAT</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thuần</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Thuế VAT</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Thực thu</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tỷ trọng ngày</th>
                 </tr>
               </thead>
@@ -626,6 +627,7 @@ export default function AnalyticsPage() {
                     <td style={{ padding: "8px 12px", textAlign: "right" }}>{h.billCount}</td>
                     <td style={{ padding: "8px 12px", textAlign: "right" }}>{formatVND(h.grossRevenue)}</td>
                     <td style={{ padding: "8px 12px", textAlign: "right", color: "#C93B2B" }}>{formatVND(h.totalDiscount)}</td>
+                    <td style={{ padding: "8px 12px", textAlign: "right", fontWeight: "600" }}>{formatVND(h.grossRevenue - h.totalDiscount)}</td>
                     <td style={{ padding: "8px 12px", textAlign: "right" }}>{formatVND(h.vatAmount)}</td>
                     <td style={{ padding: "8px 12px", textAlign: "right", fontWeight: "700", color: "var(--primary)" }}>
                       {formatVND(h.netRevenue)}

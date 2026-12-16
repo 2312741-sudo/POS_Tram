@@ -1,9 +1,13 @@
 import type { Database } from "firebase/database";
 import { fetchStoreBillsInRange, type StoreRangeDescriptor } from "./bill-range";
 import { businessDateOf, businessDayStartFor, normalizeBusinessDayStart } from "./business-day";
+import { isUnpaidCancelledBill } from "./item-deletion";
 import {
+  billFinalAmount,
   billPaymentPortions,
   billStatusOf,
+  billSubTotal,
+  billTotalDiscount,
   deduplicateBills,
   getBillTimestamp,
   type HistoryOrder,
@@ -39,7 +43,8 @@ export interface DailySalesTotals {
   avgPerDay: number;
 }
 
-export const DAILY_SALES_CACHE_PREFIX = "tram_daily_sales_v1_";
+// v2: tổng giảm giá / đơn hủy tính theo cách chung của báo cáo (đổi phiên bản để bỏ số cũ đã lưu)
+export const DAILY_SALES_CACHE_PREFIX = "tram_daily_sales_v2_";
 const MAX_CACHED_DAYS_PER_STORE = 400;
 const memoryFallbackStorage = new Map<string, string>();
 
@@ -103,16 +108,18 @@ export function summarizeDailySales(
 
     if (status === "PAID") {
       entry.paidBillsCount += 1;
-      entry.grossRevenue += Number(b.subTotal != null ? b.subTotal : (b.totalAmount || 0));
-      entry.totalDiscount += Number(b.totalDiscount != null ? b.totalDiscount : (b.discountAmount || 0));
+      // Cùng cách tính với Báo cáo tổng quan (reports.ts) để số theo ngày khớp số theo kỳ
+      entry.grossRevenue += billSubTotal(b);
+      entry.totalDiscount += billTotalDiscount(b);
       entry.vatAmount += Number(b.vatAmount || 0);
-      entry.netRevenue += Number(b.finalAmount != null ? b.finalAmount : (b.totalAmount || 0));
+      entry.netRevenue += billFinalAmount(b);
 
       const portions = billPaymentPortions(b);
       entry.cashRevenue += portions.CASH;
       entry.qrRevenue += portions.TRANSFER_QR;
       entry.cardRevenue += portions.CARD;
-    } else if (status === "CANCELLED") {
+    } else if (status === "CANCELLED" && !isUnpaidCancelledBill(b as never)) {
+      // Xóa / hủy đơn trên bàn khi CHƯA thanh toán không phải đơn hủy (khớp Báo cáo tổng quan)
       entry.cancelledBillsCount += 1;
     }
   }
