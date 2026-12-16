@@ -959,12 +959,21 @@ export interface AppliedDiscount {
   voucherCode?: string;
   /** Chia theo NGƯỜI BẤM MÓN được ưu đãi (gắn lúc thanh toán — xem lib/promo-attribution.ts) */
   staffShares?: { u: string; n: string; amount: number; combo: number }[];
+  /** NGƯỜI BẤM (chọn) khuyến mãi — username / tên; báo cáo tính "Số HĐ" cho người này (không có → thu ngân) */
+  appliedBy?: string;
+  appliedByName?: string;
 }
 
 /** Bản ghi bill.discounts — khớp CartCampaignPricing.discount (Flutter) */
-export function buildAppliedDiscount(campaign: Campaign, amount: number, opts?: { voucherCode?: string | null; staffNote?: string | null }): AppliedDiscount {
+export function buildAppliedDiscount(
+  campaign: Campaign,
+  amount: number,
+  opts?: { voucherCode?: string | null; staffNote?: string | null; appliedBy?: string | null; appliedByName?: string | null },
+): AppliedDiscount {
   const code = opts?.voucherCode && opts.voucherCode.trim() ? opts.voucherCode.trim().toUpperCase() : undefined;
   const note = opts?.staffNote && opts.staffNote.trim() ? opts.staffNote.trim() : undefined;
+  const by = opts?.appliedBy?.trim() || undefined;
+  const byName = opts?.appliedByName?.trim() || by;
   return {
     promoId: campaign.campaignId,
     ...(code ? { promoCode: code } : {}),
@@ -976,6 +985,8 @@ export function buildAppliedDiscount(campaign: Campaign, amount: number, opts?: 
     programCode: campaign.programCode,
     campaignType: campaign.campaignType,
     ...(code ? { voucherCode: code } : {}),
+    ...(by ? { appliedBy: by } : {}),
+    ...(byName ? { appliedByName: byName } : {}),
   };
 }
 

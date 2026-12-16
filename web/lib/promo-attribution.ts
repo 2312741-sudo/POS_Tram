@@ -112,6 +112,32 @@ export function cashierOf(bill: HistoryOrder): LineStaff {
   return { u, n };
 }
 
+/**
+ * NGƯỜI BẤM (chọn) KHUYẾN MÃI — "Số HĐ" của báo cáo khuyến mãi theo nhân viên tính cho người này (tiền giảm / combo vẫn
+ * chia theo người bấm món). Lưu lúc áp: discount.appliedBy / appliedByName; khuyến mãi tự áp / hóa đơn cũ → thu ngân.
+ */
+export function discountApplier(bill: HistoryOrder, d: DiscountLike): LineStaff {
+  const o = d as { appliedBy?: unknown; appliedByName?: unknown };
+  const u = String(o.appliedBy ?? "").trim();
+  const n = String(o.appliedByName ?? "").trim();
+  return u || n ? { u, n: n || u } : cashierOf(bill);
+}
+
+/** false = sau khi lọc theo nhân viên, khuyến mãi này không phải người đó bấm → không tính Số HĐ / lượt áp dụng */
+export function discountCountsBill(d: unknown): boolean {
+  return !(d && typeof d === "object" && (d as { countsBill?: unknown }).countsBill === false);
+}
+
+/** Cùng một nhân viên (theo username, không có thì theo tên) */
+export function sameStaff(a: LineStaff, b: LineStaff): boolean {
+  const au = a.u.trim().toLowerCase();
+  const bu = b.u.trim().toLowerCase();
+  if (au && bu) return au === bu;
+  const an = (a.n || a.u).trim().toLowerCase();
+  const bn = (b.n || b.u).trim().toLowerCase();
+  return !!an && an === bn;
+}
+
 /** Phần chia theo người bấm món của một khuyến mãi trên hóa đơn (hóa đơn cũ: người bấm duy nhất / thu ngân) */
 export function discountStaffShares(bill: HistoryOrder, d: DiscountLike): StaffShare[] {
   const raw = (d as { staffShares?: unknown }).staffShares;
@@ -168,8 +194,10 @@ export function attributeBillsToStaff(bills: HistoryOrder[], matches: (s: LineSt
       const mine = discountStaffShares(b, d).filter(matches);
       const amount = mine.reduce((a, s) => a + s.amount, 0);
       const combo = mine.reduce((a, s) => a + s.combo, 0);
-      if (amount <= 0 && combo <= 0) continue;
-      discounts.push({ ...d, amount, comboCount: combo > 0 ? combo : undefined, staffShares: mine });
+      // Số HĐ / lượt áp dụng chỉ tính khi chính người này bấm khuyến mãi (giữ cả khi họ không bấm món nào được giảm)
+      const owner = discountCountsBill(d) && matches(discountApplier(b, d));
+      if (amount <= 0 && combo <= 0 && !owner) continue;
+      discounts.push({ ...d, amount, comboCount: combo > 0 ? combo : undefined, staffShares: mine, countsBill: owner });
     }
     const cashierMine = matches(cashierOf(b));
     const items = extractBillItems(b).filter((it) => {

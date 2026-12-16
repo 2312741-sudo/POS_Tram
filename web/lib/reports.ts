@@ -1467,7 +1467,8 @@ export function calculatePromotionsReport(
         }
 
         const entry = promoMap.get(code)!;
-        entry.usedCount += 1;
+        // Lọc theo nhân viên: lượt áp dụng chỉ tính cho người bấm khuyến mãi (countsBill === false → không tính)
+        if ((d as { countsBill?: unknown }).countsBill !== false) entry.usedCount += 1;
         entry.discountAmount += amt;
       }
     }

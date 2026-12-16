@@ -108,7 +108,11 @@ void main() {
       final forBinh = PromoAttribution.attributeBillsToStaff([withShares], PromoAttribution.matcher('binh'));
       expect(forBinh.single.discounts.single.amount, 10000);
       expect(forBinh.single.discounts.single.comboCount, 1);
-      expect(PromoAttribution.attributeBillsToStaff([withShares], PromoAttribution.matcher('Thu ngân')).expand((b) => b.discounts), isEmpty);
+      // Thu ngân không bấm món được giảm: 0đ / 0 combo, nhưng là người bấm khuyến mãi (hóa đơn cũ) → vẫn tính Số HĐ
+      final forThu = PromoAttribution.attributeBillsToStaff([withShares], PromoAttribution.matcher('Thu ngân')).expand((b) => b.discounts).toList();
+      expect(forThu.fold<int>(0, (a, d) => a + d.amount), 0);
+      expect(forThu.every((d) => d.countsBill), isTrue);
+      expect(forBinh.single.discounts.single.countsBill, isFalse);
 
       final old = bill(discounts: [{'campaignId': 'combo', 'description': 'Combo', 'amount': 20000, 'comboCount': 2}]);
       expect(PromoAttribution.discountShares(old, old.discounts.single),
@@ -118,6 +122,35 @@ void main() {
         discounts: [{'campaignId': 'combo', 'description': 'Combo', 'amount': 10000, 'comboCount': 1}],
       );
       expect(PromoAttribution.discountShares(oneOrderer, oneOrderer.discounts.single).single.u, 'an');
+    });
+
+    test('Số HĐ / lượt áp dụng tính cho NGƯỜI BẤM KHUYẾN MÃI (appliedBy); tiền giảm vẫn theo người bấm món', () {
+      final b = bill(discounts: [
+        {
+          'campaignId': 'combo', 'description': 'Combo', 'amount': 20000, 'comboCount': 2,
+          'appliedBy': 'binh', 'appliedByName': 'Bình',
+          'staffShares': [
+            {'u': 'binh', 'n': 'Bình', 'amount': 10000, 'combo': 1},
+            {'u': 'chi', 'n': 'Chi', 'amount': 10000, 'combo': 1},
+          ],
+        }
+      ]);
+      expect(b.discounts.single.appliedBy, 'binh');
+      expect(BillDiscountModel.fromMap(b.discounts.single.toMap()).appliedByName, 'Bình');
+      expect(PromoAttribution.applierOf(b, b.discounts.single).u, 'binh');
+      final all = ReportCalculator.calculateCampaignReport([b]);
+      expect(all.single.billCount, 1);
+      // Chi: thấy 10.000đ được giảm trên món mình bấm, nhưng không bấm khuyến mãi → Số HĐ 0
+      final forChi = PromoAttribution.attributeBillsToStaff([b], PromoAttribution.matcher('chi'));
+      final chi = ReportCalculator.calculateCampaignReport(forChi).single;
+      expect([chi.discountAmount, chi.billCount], [10000, 0]);
+      expect(ReportCalculator.calculatePromotionsReport(forChi).campaigns.single.usedCount, 0);
+      final binh = ReportCalculator.calculateCampaignReport(PromoAttribution.attributeBillsToStaff([b], PromoAttribution.matcher('binh'))).single;
+      expect([binh.discountAmount, binh.billCount], [10000, 1]);
+      // An bấm khuyến mãi nhưng không bấm món được giảm → 0đ, Số HĐ 1
+      final byAn = bill(discounts: [{...b.discounts.single.toMap(), 'appliedBy': 'an', 'appliedByName': 'An'}]);
+      final an = ReportCalculator.calculateCampaignReport(PromoAttribution.attributeBillsToStaff([byAn], PromoAttribution.matcher('an'))).single;
+      expect([an.discountAmount, an.billCount], [0, 1]);
     });
 
     test('số combo theo chương trình = tổng theo nhân viên (comboCount thiếu / lệch)', () {

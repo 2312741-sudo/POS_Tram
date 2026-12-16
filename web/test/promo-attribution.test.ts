@@ -58,8 +58,30 @@ describe("Khuyến mãi tính cho người bấm món", () => {
     expect(calculateCampaignReport(forThu).comboCount).toBe(0);
     const all = calculateCampaignReport([b]);
     expect([all.totalDiscount, all.comboCount]).toEqual([20000, 2]);
-    // Bảng theo nhân viên: người bấm món, không phải thu ngân
-    expect(all.staffTotals.map((s) => [s.staff, s.comboCount]).sort()).toEqual([["Bình", 1], ["Chi", 1]]);
+    // Bảng theo nhân viên: tiền / combo theo người bấm món; Số HĐ cho người bấm khuyến mãi (hóa đơn cũ → thu ngân, 0đ)
+    expect(all.staffTotals.map((s) => [s.staff, s.comboCount, s.billCount]).sort()).toEqual([["Bình", 1, 0], ["Chi", 1, 0], ["Thu ngân", 0, 1]]);
+  });
+
+  it("Số HĐ / lượt áp dụng tính cho NGƯỜI BẤM KHUYẾN MÃI (appliedBy), tiền giảm vẫn theo người bấm món", () => {
+    const shares = promoStaffShares(q, lines, "combo", staffOf, { u: "thu", n: "Thu ngân" }, 20000);
+    const d = { campaignId: "combo", campaignName: "Combo", campaignType: "BUYXGETY", amount: 20000, comboCount: 2, staffShares: shares };
+    // Bình bấm khuyến mãi
+    const b = bill({ discounts: [{ ...d, appliedBy: "b", appliedByName: "Bình" }] });
+    const all = calculateCampaignReport([b]);
+    expect(all.billCount).toBe(1);
+    expect(all.staffTotals.map((s) => [s.staff, s.billCount, s.totalDiscount]).sort()).toEqual([["Bình", 1, 10000], ["Chi", 0, 10000]]);
+    expect(all.campaigns[0].staffRows.reduce((a, s) => a + s.billCount, 0)).toBe(all.campaigns[0].billCount);
+    // Lọc Chi: vẫn thấy tiền giảm của Chi nhưng Số HĐ = 0 (Chi không bấm khuyến mãi)
+    const forChi = calculateCampaignReport(attributeBillsToStaff([b], staffMatcher("c")));
+    expect([forChi.totalDiscount, forChi.billCount, forChi.campaigns[0].billCount]).toEqual([10000, 0, 0]);
+    const forBinh = calculateCampaignReport(attributeBillsToStaff([b], staffMatcher("b")));
+    expect([forBinh.totalDiscount, forBinh.billCount]).toEqual([10000, 1]);
+    // Người bấm khuyến mãi không bấm món được giảm: vẫn có Số HĐ (0đ)
+    const byAn = bill({ discounts: [{ ...d, appliedBy: "a", appliedByName: "An" }] });
+    const r = calculateCampaignReport([byAn]);
+    expect(r.staffTotals.find((s) => s.staff === "An")).toMatchObject({ billCount: 1, totalDiscount: 0 });
+    const forAn = calculateCampaignReport(attributeBillsToStaff([byAn], staffMatcher("a")));
+    expect([forAn.totalDiscount, forAn.billCount]).toEqual([0, 1]);
   });
 
   it("số combo theo chương trình = tổng theo nhân viên (hóa đơn web thiếu / lệch comboCount)", () => {
@@ -93,7 +115,7 @@ describe("Khuyến mãi tính cho người bấm món", () => {
     expect(all.staffTotals.map((s) => [s.staff, s.comboCount])).toEqual(expect.arrayContaining([["A", 4], ["B", 1]]));
     const bn = calculateCampaignReport(onlyCampaign([b], "id:BN"));
     expect([bn.comboCount, bn.totalDiscount, bn.pointsUsed]).toEqual([2, 20000, 0]);
-    expect(bn.staffTotals.map((s) => [s.staff, s.comboCount, s.totalDiscount]).sort()).toEqual([["A", 1, 10000], ["B", 1, 10000]]);
+    expect(bn.staffTotals.map((s) => [s.staff, s.comboCount, s.totalDiscount]).sort()).toEqual([["A", 1, 10000], ["B", 1, 10000], ["Thu", 0, 0]]);
     expect(onlyCampaign([b], "ALL")).toEqual([b]);
   });
 });

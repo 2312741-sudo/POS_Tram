@@ -179,7 +179,11 @@ export function usePromotions(args: {
   const eligible = useMemo(() => listEligibleCampaigns(campaigns, storeCode, nowMs).filter((c) => !c.hasCodes), [campaigns, storeCode, nowMs]);
 
   const add = (campaign: Campaign, amount: number, opts?: { voucherCode?: string; staffNote?: string }): string[] => {
-    const incoming = { discount: buildAppliedDiscount(campaign, amount, opts), campaign };
+    // Ghi người bấm khuyến mãi (báo cáo khuyến mãi tính "Số HĐ" cho người này)
+    const incoming = {
+      discount: buildAppliedDiscount(campaign, amount, { ...opts, appliedBy: actor?.username, appliedByName: actor?.fullName || actor?.username }),
+      campaign,
+    };
     const r = addWithStacking(effective, incoming, byId, allowStack);
     setSelection({ key: tableKey, sig: savedSig, list: r.discounts });
     persist(r.discounts);

@@ -20,6 +20,9 @@ export interface TableDiscountEntry {
   voucherCode?: string;
   comboCount?: number;
   manualPercent?: number;
+  /** Người bấm (chọn) khuyến mãi */
+  appliedBy?: string;
+  appliedByName?: string;
 }
 
 const str = (v: unknown): string | undefined => (v == null || String(v).trim() === "" ? undefined : String(v));
@@ -40,7 +43,7 @@ export function parseTableDiscounts(raw: unknown): TableDiscountEntry[] {
     if (!d || typeof d !== "object") continue;
     const o = d as Record<string, unknown>;
     const entry: TableDiscountEntry = { description: String(o.description ?? ""), amount: Math.max(0, Math.trunc(Number(o.amount) || 0)) };
-    for (const k of ["promoId", "promoCode", "staffNote", "campaignId", "campaignName", "programCode", "campaignType", "voucherCode"] as const) {
+    for (const k of ["promoId", "promoCode", "staffNote", "campaignId", "campaignName", "programCode", "campaignType", "voucherCode", "appliedBy", "appliedByName"] as const) {
       const v = str(o[k]);
       if (v) entry[k] = v;
     }
@@ -71,6 +74,8 @@ export function splitTableDiscounts(list: TableDiscountEntry[]): { campaigns: Ap
       ...(d.voucherCode ? { voucherCode: d.voucherCode } : {}),
       ...(d.comboCount ? { comboCount: d.comboCount } : {}),
       ...(d.manualPercent ? { manualPercent: d.manualPercent } : {}),
+      ...(d.appliedBy ? { appliedBy: d.appliedBy } : {}),
+      ...(d.appliedByName ? { appliedByName: d.appliedByName } : {}),
     } as AppliedDiscount;
     if (d.campaignId) campaigns.push(base);
     else extras.push(base);

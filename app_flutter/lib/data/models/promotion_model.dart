@@ -276,6 +276,11 @@ class BillDiscountModel {
   final int? manualPercent;
   /// Chia theo NGƯỜI BẤM MÓN được ưu đãi (lưu lúc thanh toán); null = hóa đơn cũ / giảm thủ công
   final List<PromoStaffShare>? staffShares;
+  /// NGƯỜI BẤM (chọn) khuyến mãi — báo cáo khuyến mãi tính "Số HĐ" cho người này; null = tự áp / hóa đơn cũ → thu ngân
+  final String? appliedBy;
+  final String? appliedByName;
+  /// Chỉ dùng trong báo cáo (lọc theo nhân viên): false = người đang xem không bấm khuyến mãi này → không tính Số HĐ
+  final bool countsBill;
 
   BillDiscountModel({
     this.promoId,
@@ -291,6 +296,9 @@ class BillDiscountModel {
     this.comboCount,
     this.manualPercent,
     this.staffShares,
+    this.appliedBy,
+    this.appliedByName,
+    this.countsBill = true,
   });
 
   static final _manualPctRe = RegExp(r'^Giảm giá thủ công \((\d{1,3})%\)$');
@@ -335,6 +343,9 @@ class BillDiscountModel {
         final out = [for (final e in list) PromoStaffShare.fromAny(e)].whereType<PromoStaffShare>().toList();
         return out.isEmpty ? null : out;
       }(),
+      appliedBy: str('appliedBy'),
+      appliedByName: str('appliedByName'),
+      countsBill: map['countsBill'] != false,
     );
   }
 
@@ -352,6 +363,9 @@ class BillDiscountModel {
     if (comboCount != null && comboCount! > 0) 'comboCount': comboCount,
     if (manualPercent != null) 'manualPercent': manualPercent,
     if (staffShares != null && staffShares!.isNotEmpty) 'staffShares': [for (final s in staffShares!) s.toMap()],
+    if (appliedBy != null) 'appliedBy': appliedBy,
+    if (appliedByName != null) 'appliedByName': appliedByName,
+    if (!countsBill) 'countsBill': false,
   };
 
   BillDiscountModel copyWith({
@@ -360,6 +374,9 @@ class BillDiscountModel {
     String? campaignName,
     int? comboCount,
     List<PromoStaffShare>? staffShares,
+    String? appliedBy,
+    String? appliedByName,
+    bool? countsBill,
   }) => BillDiscountModel(
         promoId: promoId,
         promoCode: promoCode,
@@ -374,5 +391,8 @@ class BillDiscountModel {
         comboCount: comboCount ?? this.comboCount,
         manualPercent: manualPercent,
         staffShares: staffShares ?? this.staffShares,
+        appliedBy: appliedBy ?? this.appliedBy,
+        appliedByName: appliedByName ?? this.appliedByName,
+        countsBill: countsBill ?? this.countsBill,
       );
 }

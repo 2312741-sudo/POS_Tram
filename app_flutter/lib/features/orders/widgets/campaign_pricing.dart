@@ -502,8 +502,12 @@ class CartCampaignPricing {
     String? voucherCode,
     String? staffNote,
     int? comboCount,
+    String? appliedBy,
+    String? appliedByName,
   }) {
     final code = (voucherCode != null && voucherCode.trim().isNotEmpty) ? voucherCode.trim().toUpperCase() : null;
+    final by = (appliedBy ?? '').trim();
+    final byName = (appliedByName ?? '').trim();
     return BillDiscountModel(
       promoId: campaign.campaignId,
       promoCode: code,
@@ -516,6 +520,8 @@ class CartCampaignPricing {
       campaignType: campaign.campaignType,
       voucherCode: code,
       comboCount: comboCount,
+      appliedBy: by.isEmpty ? null : by,
+      appliedByName: byName.isNotEmpty ? byName : (by.isEmpty ? null : by),
     );
   }
 

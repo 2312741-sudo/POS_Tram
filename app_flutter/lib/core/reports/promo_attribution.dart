@@ -104,6 +104,14 @@ class PromoAttribution {
 
   static LineStaff cashierOf(BillModel b) => LineStaff(b.staffUsername.trim(), b.staffFullName.trim().isEmpty ? b.staffUsername.trim() : b.staffFullName.trim());
 
+  /// NGƯỜI BẤM (chọn) KHUYẾN MÃI — "Số HĐ" / lượt áp dụng tính cho người này (tiền giảm / combo vẫn chia theo người bấm
+  /// món). Lưu lúc áp: appliedBy / appliedByName; khuyến mãi tự áp / hóa đơn cũ → thu ngân. Khớp discountApplier (web).
+  static LineStaff applierOf(BillModel b, BillDiscountModel d) {
+    final u = (d.appliedBy ?? '').trim();
+    final n = (d.appliedByName ?? '').trim();
+    return (u.isNotEmpty || n.isNotEmpty) ? LineStaff(u, n.isEmpty ? u : n) : cashierOf(b);
+  }
+
   /// Người bấm món duy nhất của hóa đơn (cả đơn do 1 người bấm), không thì null
   static LineStaff? soleOrderer(BillModel b) {
     final seen = <String, LineStaff>{};
@@ -146,9 +154,17 @@ class PromoAttribution {
         final mine = discountShares(b, d).where((s) => matches(LineStaff(s.u, s.n))).toList();
         final amt = mine.fold<int>(0, (a, s) => a + s.amount);
         final cnt = mine.fold<int>(0, (a, s) => a + s.combo);
-        if (amt <= 0 && cnt <= 0) continue;
-        final copy = BillDiscountModel.fromMap({...d.toMap(), 'amount': amt, 'comboCount': cnt > 0 ? cnt : null});
-        discounts.add(copy.copyWith(staffShares: mine));
+        // Số HĐ / lượt áp dụng chỉ tính khi chính người này bấm khuyến mãi (giữ cả khi họ không bấm món nào được giảm)
+        final owner = d.countsBill && matches(applierOf(b, d));
+        if (amt <= 0 && cnt <= 0 && !owner) continue;
+        final copy = BillDiscountModel.fromMap({
+          ...d.toMap(),
+          'amount': amt,
+          'comboCount': cnt > 0 ? cnt : null,
+          'staffShares': [for (final s in mine) s.toMap()],
+          'countsBill': owner,
+        });
+        discounts.add(copy);
       }
       final cashierMine = matches(cashierOf(b));
       final items = b.items.where((it) {

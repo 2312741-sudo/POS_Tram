@@ -1518,6 +1518,8 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
               description: p.name,
               amount: amt,
               staffNote: d.staffNote,
+              appliedBy: d.appliedBy,
+              appliedByName: d.appliedByName,
             ));
           } else {
             dropped.add(d.description);
@@ -1533,6 +1535,8 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
           amount: _manualPercentAmount(pct),
           staffNote: d.staffNote,
           manualPercent: pct,
+          appliedBy: d.appliedBy,
+          appliedByName: d.appliedByName,
         ));
       } else {
         valid.add(d);
@@ -3860,6 +3864,8 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
                                   description: promo.name,
                                   amount: amt,
                                   staffNote: staffNote,
+                                  appliedBy: _auth.currentUser?.username,
+                                  appliedByName: _auth.currentUser?.fullName,
                                 ));
                                 voucherResult = VoucherCheckResult(VoucherCheckStatus.valid, 'Mã hợp lệ - ${promo.name}', discount: amt);
                               });
@@ -4035,6 +4041,8 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
                                   voucherCode: code,
                                   staffNote: staffNote,
                                   comboCount: comboCnt > 0 ? comboCnt : null,
+                                  appliedBy: _auth.currentUser?.username,
+                                  appliedByName: _auth.currentUser?.fullName,
                                 ),
                                 incomingCampaign: applied,
                                 campaignsById: _campaignById,
@@ -4126,6 +4134,8 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
                                 description: p.name,
                                 amount: amt,
                                 staffNote: staffNote,
+                                appliedBy: _auth.currentUser?.username,
+                                appliedByName: _auth.currentUser?.fullName,
                               ));
                             });
                           } else {
@@ -4218,6 +4228,8 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
                                         c,
                                         newAmt,
                                         comboCount: comboCnt > 0 ? comboCnt : null,
+                                        appliedBy: _auth.currentUser?.username,
+                                        appliedByName: _auth.currentUser?.fullName,
                                       ));
                                       _restackAppliedAmounts();
                                     });
@@ -4351,6 +4363,8 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
                                   applyAmt,
                                   staffNote: staffNote,
                                   comboCount: comboCnt > 0 ? comboCnt : null,
+                                  appliedBy: _auth.currentUser?.username,
+                                  appliedByName: _auth.currentUser?.fullName,
                                 ),
                                 incomingCampaign: c,
                                 campaignsById: _campaignById,
@@ -4443,6 +4457,8 @@ class _OrderCartScreenState extends State<OrderCartScreen> {
                       description: 'Giảm giá thủ công (${manualType == "PERCENT" ? "$val%" : FormatUtils.vnd(val)})',
                       amount: amt,
                       manualPercent: manualType == 'PERCENT' ? val : null,
+                      appliedBy: _auth.currentUser?.username,
+                      appliedByName: _auth.currentUser?.fullName,
                     ));
                   }
                   confirmed = true;
