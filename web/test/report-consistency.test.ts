@@ -22,8 +22,9 @@ import { splitBillLines } from "../lib/topping-split";
 import {
   buildReportsWorkbook, exportOverviewReport, exportRevenueByPeriodReport, exportCategorySalesReport,
   exportProductSalesReport, exportHourlyReport, exportPaymentMethodsReport, exportGrossProfitReport, exportEndOfDayZReport,
-  exportShiftPromotionsExcel,
+  exportShiftPromotionsExcel, numericSafeRows, buildCampaignReportWorkbook,
 } from "../lib/export";
+import { calculateCampaignReport } from "../lib/promotion-report";
 
 const g = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/report_golden.json"), "utf-8"));
 const productsMap: Record<string | number, ProductItem> = {};
@@ -293,5 +294,35 @@ describe("Các file Excel xuất riêng từng báo cáo khớp tổng quan", ()
     expect(Number(tr[i("Tổng giảm giá")])).toBe(o.totalDiscount);
     expect(Number(tr[i("Doanh thu thuần")])).toBe(NET);
     expect(Number(tr[i("Thực thu")])).toBe(o.netRevenue);
+  });
+});
+
+describe("Excel: ô bằng 0 phải là SỐ 0, không phải dấu gạch", () => {
+  it("numericSafeRows: cột số → gạch/trống thành 0; dòng tổng → ô trống", () => {
+    const r = numericSafeRows(4, [["A", 1, "—", "x"], ["B", "-", 2, "—"]], ["TỔNG", 1, "—", "—"]);
+    expect(r.rows).toEqual([["A", 1, 0, "x"], ["B", 0, 2, "—"]]);
+    expect(r.totalRow).toEqual(["TỔNG", 1, "", "—"]);
+  });
+  it("Báo cáo khuyến mãi theo chương trình: cột combo / giảm giá / điểm đều là số", () => {
+    const wb = buildCampaignReportWorkbook(calculateCampaignReport(bills));
+    for (const name of wb.SheetNames) {
+      const aoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1 }) as unknown[][];
+      const hi = aoa.findIndex((r) => r.some((c) => String(c).includes("combo")));
+      const header = aoa[hi] as string[];
+      const comboCol = header.findIndex((h) => String(h).includes("combo"));
+      const data = aoa.slice(hi + 1).filter((r) => r.length > comboCol && r[0] != null && !String(r[0]).startsWith("CHI TIẾT") && !String(r[0]).startsWith("Chương trình"));
+      expect(data.length).toBeGreaterThan(0);
+      for (const r of data) expect(typeof r[comboCol], `${name}: ${JSON.stringify(r)}`).toBe("number");
+    }
+  });
+  it("Hub khuyến mãi / nhân viên không còn dấu gạch ở cột số", () => {
+    const ctx = { bills, productsMap, lookupTopping };
+    for (const k of ["promotions", "staff", "product", "grossProfit", "billItems", "bills"] as ReportKind[]) {
+      const tb = buildHubTable(k, ctx);
+      const numericCols = tb.columns.map((c) => c.type === "money" || c.type === "int");
+      for (const row of [...tb.rows, ...(tb.total ? [tb.total] : [])]) {
+        row.forEach((v, i) => { if (numericCols[i]) expect(v === "-" || v === "—", `${k} cột ${tb.columns[i].label}`).toBe(false); });
+      }
+    }
   });
 });

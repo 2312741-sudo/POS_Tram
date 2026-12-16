@@ -36,11 +36,11 @@ class HubTable {
 }
 
 class ReportHubTables {
-  static String _pct(num v) => '$v%';
+  static Pct _pct(num v) => Pct(v);
 
   static int _sum<T>(Iterable<T> list, int Function(T) f) => list.fold<int>(0, (s, x) => s + f(x));
 
-  static String _margin(int net, int profit) => _pct(net > 0 ? ((profit / net) * 10000).round() / 100.0 : 0);
+  static Pct _margin(int net, int profit) => _pct(net > 0 ? ((profit / net) * 10000).round() / 100.0 : 0);
 
   static String _payLabel(String key) =>
       key == 'CASH' ? 'Tiền mặt' : (key == 'TRANSFER_QR' ? 'Chuyển khoản QR' : 'Thẻ / Khác');
@@ -84,7 +84,7 @@ class ReportHubTables {
       case 'BC_DOANHTHU_KY':
         final list = ReportCalculator.calculateRevenueByPeriod(bills, PeriodType.day);
         return HubTable(
-          ['Thời gian', 'Số hóa đơn', 'Tổng doanh thu', 'Giảm giá', 'Doanh thu thuần', 'VAT', 'Thực thu', 'Tiền mặt', 'Chuyển khoản', 'Thẻ / Ví', 'Tỷ trọng'],
+          ['Thời gian', 'Số hóa đơn', 'Tổng doanh thu', 'Giảm giá', 'Doanh thu thuần', 'VAT', 'Thực thu', 'Tiền mặt', 'Chuyển khoản', 'Thẻ / Ví', 'Tỷ trọng (%)'],
           [
             for (final p in list)
               [p.periodKey, p.billCount, Vnd(p.grossRevenue), Vnd(p.totalDiscount), Vnd(p.grossRevenue - p.totalDiscount), Vnd(p.vatAmount), Vnd(p.netRevenue),
@@ -93,14 +93,14 @@ class ReportHubTables {
           hasBills
               ? ['TỔNG CỘNG', _sum(list, (p) => p.billCount), Vnd(_sum(list, (p) => p.grossRevenue)), Vnd(_sum(list, (p) => p.totalDiscount)),
                   Vnd(_sum(list, (p) => p.grossRevenue - p.totalDiscount)), Vnd(_sum(list, (p) => p.vatAmount)), Vnd(_sum(list, (p) => p.netRevenue)),
-                  Vnd(_sum(list, (p) => p.cashRevenue)), Vnd(_sum(list, (p) => p.transferRevenue)), Vnd(_sum(list, (p) => p.cardRevenue)), '100%']
+                  Vnd(_sum(list, (p) => p.cashRevenue)), Vnd(_sum(list, (p) => p.transferRevenue)), Vnd(_sum(list, (p) => p.cardRevenue)), const Pct(100)]
               : null,
         );
 
       case 'BC_NHOMHANG':
         final list = ReportCalculator.calculateCategoryReport(bills, productsMap: productsMap);
         return HubTable(
-          ['Nhóm hàng', 'Số lượng bán', 'Tổng doanh thu', 'Giảm giá (món + đơn)', 'Doanh thu thuần', 'Giá vốn (COGS)', 'Lợi nhuận gộp', 'Tỷ suất LN'],
+          ['Nhóm hàng', 'Số lượng bán', 'Tổng doanh thu', 'Giảm giá (món + đơn)', 'Doanh thu thuần', 'Giá vốn (COGS)', 'Lợi nhuận gộp', 'Tỷ suất LN (%)'],
           [
             for (final c in list)
               [c.category, c.quantity, Vnd(c.grossRevenue), Vnd(c.totalDiscount), Vnd(c.netRevenue), Vnd(c.costPrice), Vnd(c.grossProfit), _pct(c.grossProfitMarginPercent)],
@@ -128,14 +128,14 @@ class ReportHubTables {
           list.sort((a, b) => b.netRevenue.compareTo(a.netRevenue));
         }
         return HubTable(
-          ['Mã món', 'Tên món', 'Nhóm', 'ĐVT', 'Đơn giá', 'Số lượng', 'Tổng doanh thu', 'Giảm giá (món + đơn)', 'Doanh thu thuần', 'Giá vốn', 'Lợi nhuận gộp', 'Tỷ suất LN'],
+          ['Mã món', 'Tên món', 'Nhóm', 'ĐVT', 'Đơn giá', 'Số lượng', 'Tổng doanh thu', 'Giảm giá (món + đơn)', 'Doanh thu thuần', 'Giá vốn', 'Lợi nhuận gộp', 'Tỷ suất LN (%)'],
           [
             for (final p in list)
               [p.productCode, p.productName, p.category, p.unit, Vnd(p.basePrice), p.quantity, Vnd(p.grossRevenue), Vnd(p.totalDiscount),
                 Vnd(p.netRevenue), Vnd(p.costPrice), Vnd(p.grossProfit), _pct(p.grossProfitMarginPercent)],
           ],
           hasBills
-              ? ['TỔNG CỘNG', '', '', '', '-', _sum(list, (p) => p.quantity), Vnd(_sum(list, (p) => p.grossRevenue)), Vnd(_sum(list, (p) => p.totalDiscount)),
+              ? ['TỔNG CỘNG', '', '', '', '', _sum(list, (p) => p.quantity), Vnd(_sum(list, (p) => p.grossRevenue)), Vnd(_sum(list, (p) => p.totalDiscount)),
                   Vnd(_sum(list, (p) => p.netRevenue)), Vnd(_sum(list, (p) => p.costPrice)), Vnd(_sum(list, (p) => p.grossProfit)),
                   _margin(_sum(list, (p) => p.netRevenue), _sum(list, (p) => p.grossProfit))]
               : null,
@@ -144,8 +144,8 @@ class ReportHubTables {
       case 'BC_NHANVIEN':
         final r = ReportCalculator.calculateStaffPerformance(bills);
         return HubTable(['Nhân viên', 'Tài khoản', 'Vai trò', 'Số món / Đơn', 'Doanh thu thuần các món đã order', 'Thực thu đã chốt (thu ngân)'], [
-          for (final s in r.orderStaff) [s.staffFullName, s.staffUsername, 'Nhận order', '${s.itemsCount} món', Vnd(s.netRevenue), '-'],
-          for (final c in r.cashierStaff) [c.staffFullName, c.staffUsername, 'Thu ngân', '${c.billCount} đơn', '-', Vnd(c.netRevenue)],
+          for (final s in r.orderStaff) [s.staffFullName, s.staffUsername, 'Nhận order', '${s.itemsCount} món', Vnd(s.netRevenue), const Vnd(0)],
+          for (final c in r.cashierStaff) [c.staffFullName, c.staffUsername, 'Thu ngân', '${c.billCount} đơn', const Vnd(0), Vnd(c.netRevenue)],
         ]);
 
       case 'BC_KHUNGGIO':
@@ -184,16 +184,18 @@ class ReportHubTables {
         final p = ReportCalculator.calculatePromotionsReport(bills);
         final rows = <List<dynamic>>[
           for (final c in p.campaigns)
-            [c.promoCode, c.name, 'Voucher / CTKM', c.usedCount, c.comboCount > 0 ? '${c.comboCount} combo' : '—', Vnd(c.discountAmount)],
+            [c.promoCode, c.name, 'Voucher / CTKM', c.usedCount, c.comboCount, Vnd(c.discountAmount)],
           if (p.pointsRedemption.usedCount > 0)
-            ['KMT_POINTS', 'Đổi điểm thưởng', 'Tích điểm', p.pointsRedemption.usedCount, '—', Vnd(p.pointsRedemption.discountAmount)],
+            ['KMT_POINTS', 'Đổi điểm thưởng', 'Tích điểm', p.pointsRedemption.usedCount, 0, Vnd(p.pointsRedemption.discountAmount)],
           for (final it in p.itemDiscounts.details)
-            ['ITEM_PROMO', it.productName, 'Giảm theo món', it.quantity, '—', Vnd(it.discountAmount)],
+            ['ITEM_PROMO', it.productName, 'Giảm theo món', it.quantity, 0, Vnd(it.discountAmount)],
         ];
         return HubTable(
           ['Mã CT / Voucher', 'Tên chương trình', 'Loại hình', 'Lượt áp dụng', 'Số combo', 'Chi phí giảm giá'],
           rows,
-          rows.isNotEmpty ? ['TỔNG CỘNG', '', '', '-', '', Vnd(_sum(rows, (r) => HubTable.valueOf(r[5])))] : null,
+          rows.isNotEmpty
+              ? ['TỔNG CỘNG', '', '', _sum(rows, (r) => HubTable.valueOf(r[3])), _sum(rows, (r) => HubTable.valueOf(r[4])), Vnd(_sum(rows, (r) => HubTable.valueOf(r[5])))]
+              : null,
         );
 
       case 'BC_CTKM':
@@ -202,7 +204,7 @@ class ReportHubTables {
           ['Tên chương trình', 'Mã CT', 'Loại', 'Số hóa đơn', 'Số combo', 'Tổng giảm giá', 'Doanh thu HĐ', 'Lượt dùng voucher', 'Điểm đã đổi'],
           [
             for (final c in list)
-              [c.name, c.code, c.type, c.billCount, c.comboCount > 0 ? '${c.comboCount} combo' : '—', Vnd(c.discountAmount), Vnd(c.revenue), c.voucherCodesUsed, c.pointsUsed],
+              [c.name, c.code, c.type, c.billCount, c.comboCount, Vnd(c.discountAmount), Vnd(c.revenue), c.voucherCodesUsed, c.pointsUsed],
           ],
         );
 
@@ -225,7 +227,7 @@ class ReportHubTables {
         return HubTable(
           BillReportRows.deletedHeaders,
           rows,
-          rows.isNotEmpty ? ['TỔNG CỘNG', '', '', '', '', '', _sum(rows, (r) => HubTable.valueOf(r[6])), '-', Vnd(_sum(rows, (r) => HubTable.valueOf(r[8]))), '', '', ''] : null,
+          rows.isNotEmpty ? ['TỔNG CỘNG', '', '', '', '', '', _sum(rows, (r) => HubTable.valueOf(r[6])), '', Vnd(_sum(rows, (r) => HubTable.valueOf(r[8]))), '', '', ''] : null,
         );
 
       case 'BC_HUYMON':
@@ -250,14 +252,14 @@ class ReportHubTables {
         final gp = ReportCalculator.calculateGrossProfitReport(bills, productsMap: productsMap);
         final items = gp.items;
         return HubTable(
-          ['Mã món', 'Tên món', 'Số lượng', 'Đơn giá bán', 'Đơn giá vốn', 'Doanh thu thuần', 'Tổng giá vốn', 'Lợi nhuận gộp', 'Tỷ suất LN'],
+          ['Mã món', 'Tên món', 'Số lượng', 'Đơn giá bán', 'Đơn giá vốn', 'Doanh thu thuần', 'Tổng giá vốn', 'Lợi nhuận gộp', 'Tỷ suất LN (%)'],
           [
             for (final it in items)
               [it.productCode, it.productName, it.quantity, Vnd(it.basePrice), Vnd(it.costPrice ~/ (it.quantity > 0 ? it.quantity : 1)),
                 Vnd(it.netRevenue), Vnd(it.costPrice), Vnd(it.grossProfit), _pct(it.grossProfitMarginPercent)],
           ],
           items.isNotEmpty
-              ? ['TỔNG CỘNG', '', _sum(items, (i) => i.quantity), '-', '-', Vnd(_sum(items, (i) => i.netRevenue)), Vnd(_sum(items, (i) => i.costPrice)),
+              ? ['TỔNG CỘNG', '', _sum(items, (i) => i.quantity), '', '', Vnd(_sum(items, (i) => i.netRevenue)), Vnd(_sum(items, (i) => i.costPrice)),
                   Vnd(_sum(items, (i) => i.grossProfit)), _margin(_sum(items, (i) => i.netRevenue), _sum(items, (i) => i.grossProfit))]
               : null,
         );

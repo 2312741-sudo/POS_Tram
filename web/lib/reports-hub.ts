@@ -184,7 +184,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
       return {
         columns: [T("Mã món"), T("Tên món"), T("Nhóm"), T("ĐVT"), M("Đơn giá"), I("Số lượng"), M("Tổng doanh thu"), M("Giảm giá (món + đơn)"), M("Doanh thu thuần"), M("Giá vốn"), M("Lợi nhuận gộp"), P("Tỷ suất LN")],
         rows: list.map((p) => [p.productCode, p.productName, p.category, p.unit, p.basePrice, p.quantity, p.grossRevenue, p.totalDiscount, p.netRevenue, p.costPrice, p.grossProfit, p.grossProfitMarginPercent]),
-        total: hasBills ? ["TỔNG CỘNG", "", "", "", "-", list.reduce((s, p) => s + p.quantity, 0), list.reduce((s, p) => s + p.grossRevenue, 0), list.reduce((s, p) => s + p.totalDiscount, 0), list.reduce((s, p) => s + p.netRevenue, 0), list.reduce((s, p) => s + p.costPrice, 0), list.reduce((s, p) => s + p.grossProfit, 0), marginOf(list)] : undefined,
+        total: hasBills ? ["TỔNG CỘNG", "", "", "", "", list.reduce((s, p) => s + p.quantity, 0), list.reduce((s, p) => s + p.grossRevenue, 0), list.reduce((s, p) => s + p.totalDiscount, 0), list.reduce((s, p) => s + p.netRevenue, 0), list.reduce((s, p) => s + p.costPrice, 0), list.reduce((s, p) => s + p.grossProfit, 0), marginOf(list)] : undefined,
       };
     }
 
@@ -193,8 +193,8 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
       return {
         columns: [T("Nhân viên"), T("Tài khoản"), T("Vai trò"), T("Số món / Đơn"), M("Doanh thu thuần các món đã order"), M("Thực thu đã chốt (thu ngân)")],
         rows: [
-          ...r.orderStaff.map((s) => [s.staffFullName, s.staffUsername, "Nhận order", `${s.itemsCount} món`, s.netRevenue, "-"] as Cell[]),
-          ...r.cashierStaff.map((c) => [c.staffFullName, c.staffUsername, "Thu ngân", `${c.billCount} đơn`, "-", c.netRevenue] as Cell[]),
+          ...r.orderStaff.map((s) => [s.staffFullName, s.staffUsername, "Nhận order", `${s.itemsCount} món`, s.netRevenue, 0] as Cell[]),
+          ...r.cashierStaff.map((c) => [c.staffFullName, c.staffUsername, "Thu ngân", `${c.billCount} đơn`, 0, c.netRevenue] as Cell[]),
         ],
       };
     }
@@ -204,7 +204,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
       return {
         columns: [T("Nhân viên order"), T("Mã món"), T("Tên món"), T("Nhóm"), I("Số lượng"), M("Tổng doanh thu"), M("Giảm giá (món + đơn)"), M("Doanh thu thuần"), I("Số HĐ")],
         rows: items.map((r) => [r.orderStaffName, r.productCode, r.productName, r.category, r.quantity, r.grossAmount, r.discountAmount, r.netAmount, r.billCount]),
-        total: items.length ? ["TỔNG CỘNG", "", "", "", items.reduce((s, r) => s + r.quantity, 0), items.reduce((s, r) => s + r.grossAmount, 0), items.reduce((s, r) => s + r.discountAmount, 0), items.reduce((s, r) => s + r.netAmount, 0), "-"] : undefined,
+        total: items.length ? ["TỔNG CỘNG", "", "", "", items.reduce((s, r) => s + r.quantity, 0), items.reduce((s, r) => s + r.grossAmount, 0), items.reduce((s, r) => s + r.discountAmount, 0), items.reduce((s, r) => s + r.netAmount, 0), ""] : undefined,
       };
     }
 
@@ -235,7 +235,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
       return {
         columns: [T("Mã CT / Voucher"), T("Tên chương trình"), T("Loại hình"), I("Lượt áp dụng"), M("Chi phí giảm giá")],
         rows,
-        total: rows.length ? ["TỔNG CỘNG", "", "", "-", p.totalDiscountAmount] : undefined,
+        total: rows.length ? ["TỔNG CỘNG", "", "", rows.reduce((s, r) => s + (Number(r[3]) || 0), 0), p.totalDiscountAmount] : undefined,
       };
     }
 
@@ -266,7 +266,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
           const paid = list.filter(isRevenueBill);
           const sum = (f: (b: HistoryOrder) => number) => paid.reduce((s, b) => s + f(b), 0);
           return [`TỔNG ${paid.length} HĐ HOÀN THÀNH`, "", "", "", "", "", sum(billSubTotal), sum(billItemDiscount), sum(billLevelDiscount), sum(billNetSale),
-            sum((b) => Number(b.vatAmount || 0)), sum(billFinalAmount), "", "", "-", "-"] as Cell[];
+            sum((b) => Number(b.vatAmount || 0)), sum(billFinalAmount), "", "", "", ""] as Cell[];
         })() : undefined,
       };
     }
@@ -298,7 +298,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
         columns: [T("Mã HĐ"), T("Trạng thái"), T("Bàn"), T("Mã món"), T("Tên món"), T("Tùy chọn"), I("Số lượng"), M("Đơn giá"), M("Thành tiền trước giảm"), M("Giảm giá (món + đơn)"), M("Thành tiền"), T("Người order món"), T("Thu ngân"), T("Giờ gọi món")],
         rows,
         // Thành tiền = sau mọi giảm giá (giảm giá đơn chia về từng món) → tổng khớp Doanh thu thuần của các hóa đơn
-        total: rows.length ? ["TỔNG CỘNG", "", "", "", "", "", rows.reduce((s, r) => s + Number(r[6]), 0), "-",
+        total: rows.length ? ["TỔNG CỘNG", "", "", "", "", "", rows.reduce((s, r) => s + Number(r[6]), 0), "",
           rows.reduce((s, r) => s + Number(r[8]), 0), rows.reduce((s, r) => s + Number(r[9]), 0), rows.reduce((s, r) => s + Number(r[10]), 0), "", "", ""] : undefined,
       };
     }
@@ -317,7 +317,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
       return {
         columns: [T("Mã HĐ"), T("Trạng thái"), T("Bàn"), T("Thời gian xóa"), T("Mã món"), T("Tên món"), I("Số lượng"), M("Đơn giá"), M("Giá trị xóa"), T("Lý do"), T("Nhân viên"), T("Đã gửi bếp")],
         rows,
-        total: rows.length ? ["TỔNG CỘNG", "", "", "", "", "", rows.reduce((s, r) => s + Number(r[6]), 0), "-", rows.reduce((s, r) => s + Number(r[8]), 0), "", "", ""] : undefined,
+        total: rows.length ? ["TỔNG CỘNG", "", "", "", "", "", rows.reduce((s, r) => s + Number(r[6]), 0), "", rows.reduce((s, r) => s + Number(r[8]), 0), "", "", ""] : undefined,
       };
     }
 
@@ -343,7 +343,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
       return {
         columns: [T("Mã món"), T("Tên món"), I("Số lượng"), M("Đơn giá bán"), M("Đơn giá vốn"), M("Doanh thu thuần"), M("Tổng giá vốn"), M("Lợi nhuận gộp"), P("Tỷ suất LN")],
         rows: gp.items.map((g) => [g.productCode || "", g.productName || "", g.quantity, g.avgSellingPrice, g.avgCostPrice, g.netRevenue, g.cogs, g.grossProfit, g.grossProfitMarginPercent]),
-        total: gp.items.length ? ["TỔNG CỘNG", "", gp.summary.totalQuantity, "-", "-", gp.summary.netRevenue, gp.summary.totalCOGS, gp.summary.grossProfit, gp.summary.grossProfitMarginPercent] : undefined,
+        total: gp.items.length ? ["TỔNG CỘNG", "", gp.summary.totalQuantity, "", "", gp.summary.netRevenue, gp.summary.totalCOGS, gp.summary.grossProfit, gp.summary.grossProfitMarginPercent] : undefined,
       };
     }
 

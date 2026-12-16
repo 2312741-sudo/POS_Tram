@@ -12,6 +12,7 @@ import 'package:tram_flutter/core/reports/report_calculator.dart';
 import 'package:tram_flutter/core/reports/report_hub_tables.dart';
 import 'package:tram_flutter/core/reports/report_models.dart';
 import 'package:tram_flutter/core/reports/topping_split.dart';
+import 'package:tram_flutter/core/reports/vnd_cell.dart';
 import 'package:tram_flutter/data/models/bill_model.dart';
 import 'package:tram_flutter/data/models/product_model.dart';
 
@@ -199,5 +200,30 @@ void main() {
     expect(v('Doanh thu thuần'), net);
     expect(v('Thực thu ('), o.netRevenue);
     expect(v('Tổng thực thu (TM'), o.netRevenue);
+  });
+
+  group('Excel: ô bằng 0 là SỐ 0, không phải dấu gạch', () {
+    test('numericSafeRows (khớp web)', () {
+      final r = numericSafeRows(4, [
+        ['A', 1, '—', 'x'],
+        ['B', '-', const Vnd(2), '—'],
+      ], ['TỔNG', 1, '—', '—']);
+      expect(r.rows, [
+        ['A', 1, 0, 'x'],
+        ['B', 0, const Vnd(2), '—'],
+      ]);
+      expect(r.totalRow, ['TỔNG', 1, '', '—']);
+    });
+    test('Bảng khuyến mãi / chương trình / nhân viên / tỷ suất: cột số không có gạch hay chữ', () {
+      for (final code in ['BC_KHUYENMAI', 'BC_CTKM', 'BC_NHANVIEN', 'BC_HANGHOA', 'BC_LOINHUAN', 'BC_CHITIET_MON', 'BC_HOADON', 'BC_DOANHTHU_KY']) {
+        final tb = ReportHubTables.build(code, bills, productsMap: productsMap);
+        for (final row in [...tb.rows, if (tb.total != null) tb.total!]) {
+          for (final c in row) {
+            expect(c == '-' || c == '—' || (c is String && (c.endsWith('%') || c.endsWith(' combo'))), isFalse,
+                reason: '$code: ô "$c"');
+          }
+        }
+      }
+    });
   });
 }

@@ -104,6 +104,26 @@ export interface ExportReportOptions {
 /**
  * Xuất dữ liệu báo cáo dạng Excel chuyên nghiệp chuẩn dàn trang (Mục 7.2)
  */
+const PLACEHOLDER = /^\s*[-—–]?\s*$/;
+
+/**
+ * Excel phải hiểu cột tiền / số lượng là SỐ: ở cột số (có ít nhất 1 ô là số), ô trống / gạch ("-", "—") của dòng dữ liệu
+ * ghi là 0; ở dòng TỔNG ghi ô trống (không phải số liệu cộng được, vd đơn giá) thay cho dấu gạch.
+ */
+export function numericSafeRows(
+  width: number,
+  rows: (string | number)[][],
+  totalRow?: (string | number)[]
+): { rows: (string | number)[][]; totalRow?: (string | number)[] } {
+  const numericCol = Array.from({ length: width }, (_, i) => rows.some((r) => typeof r[i] === "number"));
+  const fixCell = (v: string | number | undefined, i: number, zero: string | number) =>
+    numericCol[i] && (v == null || (typeof v === "string" && PLACEHOLDER.test(v))) ? zero : v ?? "";
+  return {
+    rows: rows.map((r) => r.map((v, i) => fixCell(v, i, 0))),
+    totalRow: totalRow?.map((v, i) => (i === 0 ? v : fixCell(v, i, ""))),
+  };
+}
+
 export function exportStandardReportExcel(opts: ExportReportOptions) {
   if (!guardExport("EXPORT_REPORTS")) return;
   const wb = XLSX.utils.book_new();
@@ -123,6 +143,7 @@ export function exportStandardReportExcel(opts: ExportReportOptions) {
   // Dòng 10+: Dữ liệu
   // Dòng cuối: Tổng cộng
   // Cách 2 dòng: Chữ ký xác nhận
+  const { rows: cleanRows, totalRow: cleanTotal } = numericSafeRows(opts.headers.length, opts.rows, opts.totalRow);
   const sheetAoa: (string | number)[][] = [
     [storeTitle],
     [`Địa chỉ: ${address}`],
@@ -133,11 +154,11 @@ export function exportStandardReportExcel(opts: ExportReportOptions) {
     [exportTimeText],
     [],
     opts.headers,
-    ...opts.rows,
+    ...cleanRows,
   ];
 
-  if (opts.totalRow) {
-    sheetAoa.push(opts.totalRow);
+  if (cleanTotal) {
+    sheetAoa.push(cleanTotal);
   }
 
   // Chữ ký xác nhận
@@ -378,7 +399,7 @@ export function exportOverviewReport(data: OverviewReportResult, storeInfo?: Rep
     ["Tổng giá trị thất thoát đơn hủy", data.cancelledTotalValue],
     ["Tổng giá vốn hàng bán (COGS)", data.totalCostPrice],
     ["Lợi nhuận gộp (Gross Profit)", data.grossProfit],
-    ["Tỷ suất lợi nhuận gộp (%)", `${data.grossProfitMarginPercent}%`],
+    ["Tỷ suất lợi nhuận gộp (%)", Number(data.grossProfitMarginPercent)],
   ];
 
   const opts: ExportReportOptions = {
@@ -427,7 +448,7 @@ export function exportRevenueByPeriodReport(items: PeriodRevenueItem[], storeInf
     it.cashRevenue,
     it.qrRevenue,
     it.cardRevenue,
-    `${it.proportion}%`,
+    Number(it.proportion),
   ]);
 
   const totalBills = items.reduce((s, i) => s + i.billCount, 0);
@@ -497,8 +518,8 @@ export function exportCategorySalesReport(items: CategoryReportItem[], storeInfo
     it.netRevenue,
     it.costPrice,
     it.grossProfit,
-    `${it.grossProfitMarginPercent}%`,
-    `${it.proportion || 0}%`,
+    Number(it.grossProfitMarginPercent),
+    Number(it.proportion || 0),
   ]);
 
   const totalQty = items.reduce((s, i) => s + i.quantity, 0);
@@ -518,7 +539,7 @@ export function exportCategorySalesReport(items: CategoryReportItem[], storeInfo
     totalNet,
     totalCogs,
     totalProfit,
-    `${avgMargin}%`,
+    Number(avgMargin),
     "100%",
   ];
 
@@ -571,7 +592,7 @@ export function exportProductSalesReport(items: ProductReportItem[], storeInfo?:
     it.netRevenue,
     it.quantity > 0 ? Math.round(it.costPrice / it.quantity) : 0,
     it.grossProfit,
-    `${it.grossProfitMarginPercent}%`,
+    Number(it.grossProfitMarginPercent),
   ]);
 
   const totalQty = items.reduce((s, i) => s + i.quantity, 0);
@@ -593,7 +614,7 @@ export function exportProductSalesReport(items: ProductReportItem[], storeInfo?:
     totalNet,
     "—",
     totalProfit,
-    `${avgMargin}%`,
+    Number(avgMargin),
   ];
 
   const opts: ExportReportOptions = {
@@ -687,7 +708,7 @@ export function exportHourlyReport(items: HourlyReportItem[], storeInfo?: Report
     it.grossRevenue - it.totalDiscount,
     it.vatAmount,
     it.netRevenue,
-    `${it.proportion || 0}%`,
+    Number(it.proportion || 0),
   ]);
 
   const totalBills = items.reduce((s, i) => s + i.billCount, 0);
@@ -745,7 +766,7 @@ export function exportPaymentMethodsReport(data: Record<string, PaymentMethodSum
     it.grossRevenue - it.totalDiscount,
     it.vatAmount,
     it.finalAmount,
-    `${it.proportion || 0}%`,
+    Number(it.proportion || 0),
   ]);
 
   const totalBills = Object.values(data).reduce((s, i) => s + i.billCount, 0);
@@ -928,6 +949,11 @@ export function exportDeletionReport(data: DeletionReport, storeInfo?: ReportSto
 // 8b. BÁO CÁO KHUYẾN MÃI THEO CHIẾN DỊCH (2 sheet: tổng hợp + chi tiết hóa đơn)
 export function exportCampaignReportExcel(data: CampaignReport, storeInfo?: ReportStoreInfo, dateText?: string, range?: { start?: Date | string | null; end?: Date | string | null }) {
   if (!guardExport("EXPORT_REPORTS")) return;
+  downloadWorkbook(buildCampaignReportWorkbook(data, storeInfo, dateText), formatReportFileName("BC_KHUYENMAI_CT", storeInfo?.storeCode, range?.start, range?.end, "xlsx"));
+}
+
+/** Workbook báo cáo khuyến mãi theo chương trình (thuần, để test). Cột số luôn là SỐ (0 thay cho gạch) để Excel cộng được. */
+export function buildCampaignReportWorkbook(data: CampaignReport, storeInfo?: ReportStoreInfo, dateText?: string): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
   const head = (title: string): (string | number)[][] => [
     [(storeInfo?.storeName || "POS TRẠM").toUpperCase()],
@@ -941,8 +967,8 @@ export function exportCampaignReportExcel(data: CampaignReport, storeInfo?: Repo
   const summaryAoa = [
     ...head("Báo cáo khuyến mãi theo chương trình"),
     summaryHeaders,
-    ...data.campaigns.map((c) => [c.name, c.code || "—", c.typeLabel, c.billCount, c.comboCount > 0 ? c.comboCount : "—", c.totalDiscount, c.revenue, c.vouchersUsed, c.voucherCodes.join(", "), c.pointsUsed ?? 0]),
-    ["TỔNG CỘNG", "—", "—", data.billCount, data.comboCount > 0 ? data.comboCount : "—", data.totalDiscount, data.revenue, data.vouchersUsed, "", data.pointsUsed],
+    ...data.campaigns.map((c) => [c.name, c.code || "—", c.typeLabel, c.billCount, c.comboCount || 0, c.totalDiscount, c.revenue, c.vouchersUsed, c.voucherCodes.join(", "), c.pointsUsed ?? 0]),
+    ["TỔNG CỘNG", "", "", data.billCount, data.comboCount || 0, data.totalDiscount, data.revenue, data.vouchersUsed, "", data.pointsUsed || 0],
   ];
   const ws1 = XLSX.utils.aoa_to_sheet(summaryAoa);
   ws1["!cols"] = [{ wch: 32 }, { wch: 18 }, { wch: 28 }, { wch: 12 }, { wch: 14 }, { wch: 20 }, { wch: 22 }, { wch: 16 }, { wch: 40 }, { wch: 14 }];
@@ -958,10 +984,10 @@ export function exportCampaignReportExcel(data: CampaignReport, storeInfo?: Repo
         b.billCode,
         b.timestamp ? format(new Date(b.timestamp), "dd/MM/yyyy HH:mm") : "—",
         b.tableName || "—",
-        b.comboCount ? b.comboCount : "—",
+        b.comboCount || 0,
         b.voucherCode || "—",
-        b.discount,
-        b.finalAmount,
+        b.discount || 0,
+        b.finalAmount || 0,
         b.staff || "—",
         b.pointsUsed ?? 0,
       ])
@@ -976,17 +1002,16 @@ export function exportCampaignReportExcel(data: CampaignReport, storeInfo?: Repo
   const staffAoa: (string | number)[][] = [
     ...head("Khuyến mãi theo nhân viên"),
     staffHeaders,
-    ...data.staffTotals.map((r) => [r.staff, r.billCount, r.comboCount > 0 ? r.comboCount : "—", r.totalDiscount, r.revenue, r.vouchersUsed, r.pointsUsed]),
+    ...data.staffTotals.map((r) => [r.staff, r.billCount, r.comboCount || 0, r.totalDiscount, r.revenue, r.vouchersUsed, r.pointsUsed || 0]),
     [],
     ["CHI TIẾT THEO TỪNG CHƯƠNG TRÌNH"],
     ["Chương trình", "Nhân viên", "Số hóa đơn", "Số lượng combo", "Tổng giảm giá (VNĐ)", "Doanh thu các HĐ (VNĐ)"],
-    ...data.campaigns.flatMap((c) => c.staffRows.map((r) => [c.name, r.staff, r.billCount, r.comboCount > 0 ? r.comboCount : "—", r.totalDiscount, r.revenue])),
+    ...data.campaigns.flatMap((c) => c.staffRows.map((r) => [c.name, r.staff, r.billCount, r.comboCount || 0, r.totalDiscount, r.revenue])),
   ];
   const ws3 = XLSX.utils.aoa_to_sheet(staffAoa);
   ws3["!cols"] = [{ wch: 32 }, { wch: 24 }, { wch: 14 }, { wch: 16 }, { wch: 20 }, { wch: 22 }, { wch: 14 }];
   XLSX.utils.book_append_sheet(wb, ws3, "Theo nhân viên");
-
-  downloadWorkbook(wb, formatReportFileName("BC_KHUYENMAI_CT", storeInfo?.storeCode, range?.start, range?.end, "xlsx"));
+  return wb;
 }
 
 // 10. BÁO CÁO BÀN GIAO CA & CHÊNH LỆCH KÉT
@@ -1141,7 +1166,7 @@ export function exportGrossProfitReport(data: GrossProfitReportResult, storeInfo
     it.netRevenue,
     it.cogs,
     it.grossProfit,
-    `${it.grossProfitMarginPercent}%`,
+    Number(it.grossProfitMarginPercent),
   ]);
 
   const totalRow = [
@@ -1154,7 +1179,7 @@ export function exportGrossProfitReport(data: GrossProfitReportResult, storeInfo
     data.summary.netRevenue,
     data.summary.totalCOGS,
     data.summary.grossProfit,
-    `${data.summary.grossProfitMarginPercent}%`,
+    Number(data.summary.grossProfitMarginPercent),
   ];
 
   const opts: ExportReportOptions = {

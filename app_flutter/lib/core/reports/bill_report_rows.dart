@@ -93,7 +93,7 @@ class BillReportRows {
       Vnd(sum((b) => b.reportNetSale)),
       Vnd(sum((b) => b.vatAmount)),
       Vnd(sum((b) => b.finalAmount)),
-      '', '', '-', '-',
+      '', '', '', '',
     ];
   }
 
@@ -173,7 +173,7 @@ class BillReportRows {
   /// Dòng tổng của chi tiết món
   static List<dynamic> itemTotalRow(List<List<dynamic>> rows) {
     int sum(int i) => rows.fold<int>(0, (s, r) => s + _num(r[i]));
-    return ['TỔNG CỘNG', '', '', '', '', '', sum(6), '-', Vnd(sum(8)), Vnd(sum(9)), Vnd(sum(10))];
+    return ['TỔNG CỘNG', '', '', '', '', '', sum(6), '', Vnd(sum(8)), Vnd(sum(9)), Vnd(sum(10))];
   }
 
   static int _num(dynamic c) => c is Vnd ? c.v : (c is int ? c : 0);

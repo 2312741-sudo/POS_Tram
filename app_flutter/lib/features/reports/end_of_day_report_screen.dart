@@ -1021,7 +1021,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
           DoubleCellValue((item['unitPrice'] as int).toDouble()),
           DoubleCellValue(qty.toDouble()),
           DoubleCellValue(rev.toDouble()),
-          TextCellValue('$pct%'),
+          DoubleCellValue(double.parse(pct)),
         ]);
       }
       if (list.isNotEmpty) {
@@ -1034,7 +1034,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
           TextCellValue(''),
           DoubleCellValue(totalQty.toDouble()),
           DoubleCellValue(totalRev.toDouble()),
-          TextCellValue('100%'),
+          DoubleCellValue(100),
         ]);
       }
 

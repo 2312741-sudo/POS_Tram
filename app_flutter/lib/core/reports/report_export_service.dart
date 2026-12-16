@@ -129,12 +129,18 @@ class ReportExportService {
     // 3. Header bảng dữ liệu
     sheet.appendRow(headers.map((h) => TextCellValue(h)).toList());
 
+    // Cột số: ô 0 ghi số 0 (không ghi gạch) để Excel cộng / lọc được
+    final safe = numericSafeRows(headers.length, rows, totalRow);
+    rows = safe.rows;
+    totalRow = safe.totalRow;
+
     // 4. Data rows
     for (final row in rows) {
       sheet.appendRow(row.map<CellValue>((cell) {
         if (cell == null) return TextCellValue('');
         if (cell is int) return IntCellValue(cell);
         if (cell is Vnd) return IntCellValue(cell.v);
+        if (cell is Pct) return DoubleCellValue(cell.v);
         if (cell is double) return DoubleCellValue(cell);
         if (cell is num) return DoubleCellValue(cell.toDouble());
         return TextCellValue(cell.toString());
@@ -147,6 +153,7 @@ class ReportExportService {
         if (cell == null) return TextCellValue('');
         if (cell is int) return IntCellValue(cell);
         if (cell is Vnd) return IntCellValue(cell.v);
+        if (cell is Pct) return DoubleCellValue(cell.v);
         if (cell is double) return DoubleCellValue(cell);
         if (cell is num) return DoubleCellValue(cell.toDouble());
         return TextCellValue(cell.toString());
@@ -181,6 +188,8 @@ class ReportExportService {
             if (cell == null) return TextCellValue('');
             if (cell is int) return IntCellValue(cell);
             if (cell is Vnd) return IntCellValue(cell.v);
+        if (cell is Pct) return DoubleCellValue(cell.v);
+            if (cell is Pct) return DoubleCellValue(cell.v);
             if (cell is double) return DoubleCellValue(cell);
             if (cell is num) return DoubleCellValue(cell.toDouble());
             return TextCellValue(cell.toString());
