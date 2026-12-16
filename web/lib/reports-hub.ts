@@ -3,7 +3,7 @@
  * (app_flutter/lib/features/reports/reports_hub_screen.dart). Logic thuần, test ở test/reports-hub.test.ts.
  */
 import { resolveProductCode, type CodeLine, type ProductCodeMap } from "./product-code";
-import { splitLineParts, type ToppingLookup } from "./topping-split";
+import { splitBillLines, type ToppingLookup } from "./topping-split";
 import { billRemovedItems } from "./item-deletion";
 import { calculateCampaignReport } from "./promotion-report";
 import { attributeBillsToStaff, staffMatcher, goodsBillsForStaff } from "./promo-attribution";
@@ -126,8 +126,8 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
       return {
         columns: [T("Chỉ số tài chính"), T("Giá trị"), T("Đơn vị tính")],
         rows: [
-          ["Doanh thu thuần (Net Revenue)", o.netRevenue, "VND"],
-          ["Doanh thu gộp (Gross Revenue)", o.grossRevenue, "VND"],
+          ["Doanh thu thuần (Net sale)", o.netRevenue, "VND"],
+          ["Tổng doanh thu (Gross sale)", o.grossRevenue, "VND"],
           ["Tổng chiết khấu & Giảm giá", o.totalDiscount, "VND"],
           ["Tiền thuế GTGT (VAT)", o.vatTotal, "VND"],
           ["Tổng giá vốn hàng bán (COGS)", o.totalCostPrice, "VND"],
@@ -143,7 +143,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
     case "periodRevenue": {
       const list = calculateRevenueByPeriod(bills, "DAY");
       return {
-        columns: [T("Thời gian"), I("Số hóa đơn"), M("Doanh thu gộp"), M("Giảm giá"), M("Doanh thu thuần"), M("Tiền mặt"), M("Chuyển khoản"), M("Thẻ / Ví"), P("Tỷ trọng")],
+        columns: [T("Thời gian"), I("Số hóa đơn"), M("Tổng doanh thu"), M("Giảm giá"), M("Doanh thu thuần"), M("Tiền mặt"), M("Chuyển khoản"), M("Thẻ / Ví"), P("Tỷ trọng")],
         rows: list.map((p) => [p.periodLabel, p.billCount, p.grossRevenue, p.discountAmount, p.netRevenue, p.cashRevenue, p.qrRevenue, p.cardRevenue, p.proportion]),
         total: hasBills ? ["TỔNG CỘNG", o.paidBillsCount, o.grossRevenue, o.totalDiscount, o.netRevenue, "-", "-", "-", 100] : undefined,
       };
@@ -152,8 +152,8 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
     case "category": {
       const list = calculateCategoryReport(bills, productsMap);
       return {
-        columns: [T("Nhóm hàng"), I("Số lượng bán"), M("Doanh thu gộp"), M("Giảm giá"), M("Doanh thu thuần"), M("Giá vốn (COGS)"), M("Lợi nhuận gộp"), P("Tỷ suất LN")],
-        rows: list.map((c) => [c.category, c.quantity, c.grossRevenue, c.itemDiscount, c.netRevenue, c.costPrice, c.grossProfit, c.grossProfitMarginPercent]),
+        columns: [T("Nhóm hàng"), I("Số lượng bán"), M("Tổng doanh thu"), M("Giảm giá (món + đơn)"), M("Doanh thu thuần"), M("Giá vốn (COGS)"), M("Lợi nhuận gộp"), P("Tỷ suất LN")],
+        rows: list.map((c) => [c.category, c.quantity, c.grossRevenue, c.totalDiscount, c.netRevenue, c.costPrice, c.grossProfit, c.grossProfitMarginPercent]),
         total: hasBills ? ["TỔNG CỘNG", list.reduce((s, c) => s + c.quantity, 0), o.grossRevenue, o.itemDiscounts, o.afterDiscount, o.totalCostPrice, o.grossProfit, o.grossProfitMarginPercent] : undefined,
       };
     }
@@ -166,9 +166,9 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
       else if (ctx.productSort === "NAME_ASC") list = [...list].sort((a, b) => a.productName.localeCompare(b.productName, "vi"));
       else list = [...list].sort((a, b) => b.netRevenue - a.netRevenue);
       return {
-        columns: [T("Mã món"), T("Tên món"), T("Nhóm"), T("ĐVT"), M("Đơn giá"), I("Số lượng"), M("Doanh thu gộp"), M("Giảm giá"), M("Doanh thu thuần"), M("Giá vốn"), M("Lợi nhuận gộp"), P("Tỷ suất LN")],
-        rows: list.map((p) => [p.productCode, p.productName, p.category, p.unit, p.basePrice, p.quantity, p.grossRevenue, p.itemDiscount, p.netRevenue, p.costPrice, p.grossProfit, p.grossProfitMarginPercent]),
-        total: hasBills ? ["TỔNG CỘNG", "", "", "", "-", list.reduce((s, p) => s + p.quantity, 0), list.reduce((s, p) => s + p.grossRevenue, 0), list.reduce((s, p) => s + p.itemDiscount, 0), list.reduce((s, p) => s + p.netRevenue, 0), list.reduce((s, p) => s + p.costPrice, 0), list.reduce((s, p) => s + p.grossProfit, 0), "-"] : undefined,
+        columns: [T("Mã món"), T("Tên món"), T("Nhóm"), T("ĐVT"), M("Đơn giá"), I("Số lượng"), M("Tổng doanh thu"), M("Giảm giá (món + đơn)"), M("Doanh thu thuần"), M("Giá vốn"), M("Lợi nhuận gộp"), P("Tỷ suất LN")],
+        rows: list.map((p) => [p.productCode, p.productName, p.category, p.unit, p.basePrice, p.quantity, p.grossRevenue, p.totalDiscount, p.netRevenue, p.costPrice, p.grossProfit, p.grossProfitMarginPercent]),
+        total: hasBills ? ["TỔNG CỘNG", "", "", "", "-", list.reduce((s, p) => s + p.quantity, 0), list.reduce((s, p) => s + p.grossRevenue, 0), list.reduce((s, p) => s + p.totalDiscount, 0), list.reduce((s, p) => s + p.netRevenue, 0), list.reduce((s, p) => s + p.costPrice, 0), list.reduce((s, p) => s + p.grossProfit, 0), "-"] : undefined,
       };
     }
 
@@ -186,7 +186,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
     case "staffItems": {
       const { items } = staffItemSummary(soldItemRows(bills, ctx.codeMap, (it) => findProductForLine(it, productsMap)?.category || "", ctx.lookupTopping));
       return {
-        columns: [T("Nhân viên order"), T("Mã món"), T("Tên món"), T("Nhóm"), I("Số lượng"), M("Doanh thu gộp"), M("Giảm giá"), M("Doanh thu thuần"), I("Số HĐ")],
+        columns: [T("Nhân viên order"), T("Mã món"), T("Tên món"), T("Nhóm"), I("Số lượng"), M("Tổng doanh thu"), M("Giảm giá (món + đơn)"), M("Doanh thu thuần"), I("Số HĐ")],
         rows: items.map((r) => [r.orderStaffName, r.productCode, r.productName, r.category, r.quantity, r.grossAmount, r.discountAmount, r.netAmount, r.billCount]),
         total: items.length ? ["TỔNG CỘNG", "", "", "", items.reduce((s, r) => s + r.quantity, 0), items.reduce((s, r) => s + r.grossAmount, 0), items.reduce((s, r) => s + r.discountAmount, 0), items.reduce((s, r) => s + r.netAmount, 0), "-"] : undefined,
       };
@@ -195,7 +195,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
     case "hourly": {
       const list = calculateHourlyReport(bills).filter((h) => h.billCount > 0);
       return {
-        columns: [T("Khung giờ"), I("Số đơn"), M("Doanh thu gộp"), M("Tổng giảm giá"), M("Tiền thuế VAT"), M("Doanh thu thuần")],
+        columns: [T("Khung giờ"), I("Số đơn"), M("Tổng doanh thu"), M("Tổng giảm giá"), M("Tiền thuế VAT"), M("Doanh thu thuần")],
         rows: list.map((h) => [h.hourLabel, h.billCount, h.grossRevenue, h.totalDiscount, h.vatAmount, h.netRevenue]),
         total: hasBills ? ["TỔNG CỘNG", o.paidBillsCount, o.grossRevenue, o.totalDiscount, o.vatTotal, o.netRevenue] : undefined,
       };
@@ -204,7 +204,7 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
     case "paymentMethods": {
       const map = calculatePaymentMethodsReport(bills);
       return {
-        columns: [T("Hình thức thanh toán"), I("Số giao dịch"), M("Doanh thu gộp"), M("Giảm giá"), M("Tiền VAT"), M("Thực thu")],
+        columns: [T("Hình thức thanh toán"), I("Số giao dịch"), M("Tổng doanh thu"), M("Giảm giá"), M("Tiền VAT"), M("Thực thu")],
         rows: Object.entries(map).map(([m, s]) => [paymentLabel(m), s.billCount, s.grossRevenue, s.totalDiscount, s.vatAmount, s.finalAmount]),
         total: hasBills ? ["TỔNG CỘNG", o.paidBillsCount, o.grossRevenue, o.totalDiscount, o.vatTotal, o.netRevenue] : undefined,
       };
@@ -252,25 +252,26 @@ export function buildHubTable(kind: ReportKind, ctx: HubContext): HubTable {
       for (const b of filterBillsByStatus(bills, ctx.billStatus)) {
         const code = b.billCode || b.orderCode || String(b.id || "").slice(0, 8);
         const cashier = b.staffFullName || b.cashierName || b.staffUsername || "";
-        for (const it of extractBillItems(b)) {
+        // Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món
+        for (const { item: it, parts } of splitBillLines(b, ctx.lookupTopping)) {
           const orderer = it.orderedByName || it.orderedBy || b.orderStaff || "";
           const orderedAt = Number(it.orderedAt) || getBillTimestamp(b);
           // Topping là dòng riêng ngay dưới món gốc
-          for (const part of splitLineParts(it, ctx.lookupTopping)) {
+          for (const part of parts) {
             rows.push([
               code, billStatusLabel(billStatusOf(b)), b.tableName || "",
               part.isTopping ? part.code : resolveProductCode(it as unknown as CodeLine, ctx.codeMap),
               part.isTopping ? `+ ${part.name}` : part.name,
               part.isTopping ? `Topping (kèm ${part.parentName})` : [it.selectedSize ? `Size ${it.selectedSize}` : "", it.selectedSugar || "", it.selectedIce || ""].filter(Boolean).join(" • "),
               part.quantity, part.quantity > 0 ? Math.round(part.grossRevenue / part.quantity) : 0,
-              part.grossRevenue, part.itemDiscount, Math.max(0, part.grossRevenue - part.itemDiscount),
+              part.grossRevenue, part.itemDiscount, part.orderDiscount, part.netRevenue,
               orderer, cashier, vnDateTime(orderedAt),
             ]);
           }
         }
       }
       return {
-        columns: [T("Mã HĐ"), T("Trạng thái"), T("Bàn"), T("Mã món"), T("Tên món"), T("Tùy chọn"), I("Số lượng"), M("Đơn giá"), M("Thành tiền gộp"), M("Giảm giá món"), M("Thành tiền"), T("Người order món"), T("Thu ngân"), T("Giờ gọi món")],
+        columns: [T("Mã HĐ"), T("Trạng thái"), T("Bàn"), T("Mã món"), T("Tên món"), T("Tùy chọn"), I("Số lượng"), M("Đơn giá"), M("Thành tiền trước giảm"), M("Giảm giá món"), M("Giảm giá đơn chia về món"), M("Thành tiền"), T("Người order món"), T("Thu ngân"), T("Giờ gọi món")],
         rows,
       };
     }

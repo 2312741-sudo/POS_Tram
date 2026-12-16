@@ -10,7 +10,7 @@
 
 ## 1. MỤC TIÊU & PHẠM VI ĐẶC TẢ
 
-Hệ thống POS Trạm phục vụ quản lý chuỗi F&B với yêu cầu khắt khe về độ chính xác số liệu tài chính. Trước đây, giữa ứng dụng Flutter POS và Web Admin tồn tại sự lệch pha trong cách tính doanh thu (ví dụ: Web tự ước lượng ngược thuế $8\%$ qua công thức `Math.round(netRevenue * 0.08 / 1.08)` thay vì lấy giá trị chốt trên bill; Web tính doanh thu gộp lấy nhầm `finalAmount`; cách làm tròn thập phân chưa thống nhất).
+Hệ thống POS Trạm phục vụ quản lý chuỗi F&B với yêu cầu khắt khe về độ chính xác số liệu tài chính. Trước đây, giữa ứng dụng Flutter POS và Web Admin tồn tại sự lệch pha trong cách tính doanh thu (ví dụ: Web tự ước lượng ngược thuế $8\%$ qua công thức `Math.round(netRevenue * 0.08 / 1.08)` thay vì lấy giá trị chốt trên bill; Web tính tổng doanh thu lấy nhầm `finalAmount`; cách làm tròn thập phân chưa thống nhất).
 
 Đặc tả này thiết lập:
 1. **Chuẩn hóa công thức tài chính duy nhất**: Đảm bảo $100\%$ báo cáo trên Flutter App và Web Admin cho ra kết quả khớp nhau đến từng đơn vị đồng (VND).
@@ -23,13 +23,13 @@ Hệ thống POS Trạm phục vụ quản lý chuỗi F&B với yêu cầu kh�
 
 ## 2. HỆ THỐNG ĐỊNH NGHĨA & CÔNG THỨC TÀI CHÍNH CỐT LÕI
 
-### 2.1. Doanh thu gộp (Gross Revenue / Subtotal)
+### 2.1. Tổng doanh thu (Gross sale / Subtotal)
 - **Định nghĩa:** Tổng giá trị của toàn bộ món ăn, đồ uống và dịch vụ theo đơn giá niêm yết (đã cộng phụ thu size và topping) trước khi áp dụng bất kỳ hình thức giảm giá hay thuế suất nào.
 - **Công thức tính cho 1 dòng món (Line Item Gross):**
   $$\text{LineGrossAmount} = (\text{BasePrice} + \text{SizeExtraPrice} + \text{ToppingPrice}) \times \text{Quantity}$$
 - **Công thức tính cho 1 hóa đơn:**
   $$\text{SubTotal} = \sum_{i=1}^{n} \text{LineGrossAmount}_i$$
-- **Doanh thu gộp của kỳ báo cáo:**
+- **Tổng doanh thu của kỳ báo cáo:**
   $$\text{GrossRevenue} = \sum_{b \in \text{PAID}} b.\text{subTotal}$$
   *(Lưu ý: Chỉ tính các hóa đơn có trạng thái `PAID`).*
 
@@ -50,7 +50,7 @@ Hệ thống phân tách chiết khấu thành 4 tầng rõ rệt:
 
 - **Tổng giảm giá của 1 hóa đơn:**
   $$\text{TotalDiscount} = \min\Big(\text{SubTotal}, \text{ItemDiscounts} + \text{BillDiscounts} + \text{PointsDiscount} + \text{ManualDiscount}\Big)$$
-  *(Quy tắc chặn: Tổng giảm giá không được vượt quá Doanh thu gộp của hóa đơn).*
+  *(Quy tắc chặn: Tổng giảm giá không được vượt quá Tổng doanh thu của hóa đơn).*
 
 ### 2.3. Số tiền sau giảm giá (After Discount / Pre-VAT Amount)
 - **Công thức:**
@@ -63,7 +63,16 @@ Hệ thống phân tách chiết khấu thành 4 tầng rõ rệt:
 - **Quy tắc làm tròn:** Làm tròn số học chuẩn về số nguyên gần nhất (`round()`), vì đơn vị tiền tệ VND không có số thập phân.
 - **NGUYÊN TẮC BÃI BỎ:** Tuyệt đối không tính toán ngược `Math.round(netRevenue * 0.08 / 1.08)` trên giao diện báo cáo. Báo cáo bắt buộc phải đọc trực tiếp trường `b.vatAmount` đã được chốt và lưu cố định tại thời điểm lập hóa đơn.
 
-### 2.5. Doanh thu thuần (Net Revenue / Final Amount)
+### 2.4b. Doanh thu theo MÓN / NHÓM HÀNG / NHÂN VIÊN ORDER (cập nhật 12/2026)
+- Không dùng khái niệm "doanh thu gộp": chỉ có **Tổng doanh thu (Gross sale)** = tiền hàng theo giá bán, trước mọi giảm giá,
+  và **Doanh thu thuần (Net sale)** = Tổng doanh thu − tổng giảm giá.
+- **Giảm giá của từng món = giảm giá món + giảm giá đơn chia về món.** Giảm giá đơn = tổng giảm của hóa đơn − giảm trên các dòng món
+  (giảm % / tiền cả hóa đơn, voucher, đổi điểm, khuyến mãi không ghi trên dòng), chia cho các món (và topping) theo tỉ lệ tiền sau
+  giảm món, làm tròn đồng, phần dư dồn vào phần cuối (`splitBillLines` / `allocateOrderDiscount`, web: `lib/topping-split.ts`,
+  app: `lib/core/reports/topping_split.dart`).
+- Hệ quả: tổng Doanh thu thuần các món trong báo cáo Hiệu suất món ăn = Tổng doanh thu − Tổng giảm giá của Báo cáo tổng quan.
+
+### 2.5. Doanh thu thuần (Net sale / Final Amount)
 - **Doanh thu thuần của 1 hóa đơn:**
   $$\text{FinalAmount} = \text{AfterDiscount} + \text{VatAmount}$$
 - **Doanh thu thuần tổng thể kỳ báo cáo:**
@@ -86,7 +95,7 @@ Hệ thống phân tách chiết khấu thành 4 tầng rõ rệt:
 
 ### 2.7. Xử lý các trạng thái đơn đặc biệt
 1. **Đơn hủy (`status == 'CANCELLED'`):**
-   - **Tuyệt đối KHÔNG cộng** vào Doanh thu gộp, Doanh thu thuần hay Tổng số lượng ly bán ra.
+   - **Tuyệt đối KHÔNG cộng** vào Tổng doanh thu, Doanh thu thuần hay Tổng số lượng ly bán ra.
    - Được gom riêng vào **Báo cáo Hủy món & Hủy đơn hàng** để quản lý thất thoát và kiểm toán gian lận.
    - Giá trị thất thoát đơn hủy ghi nhận theo `b.subTotal`.
    - **Lịch sử hóa đơn / xuất Excel** vẫn liệt kê đơn hủy với cột *Trạng thái* (`PAID` → "Hoàn thành", `CANCELLED` → "Đã hủy") và bộ lọc trạng thái; mọi tổng tiền trên màn hình chỉ cộng đơn `PAID`.
@@ -149,7 +158,7 @@ Khi lọc dữ liệu hóa đơn vào các khoảng ngày/kỳ báo cáo, thứ 
 | Nhân viên thu ngân | `staffFullName` / `staffUsername` | `cashierName` / `staffFullName` | `string` | Người bấm thanh toán bill |
 | Nhân viên nhận order | `orderStaffSummary` | `orderStaff` | `string` | Ghép từ các `orderedByName` của món |
 | Danh sách món | `items: List<OrderItemModel>` | `items: OrderItem[]` | `array` | Danh sách chi tiết dòng món |
-| Doanh thu gộp | `subTotal` | `subTotal` / `totalAmount` | `number` (int) | Tổng trước giảm giá & VAT |
+| Tổng doanh thu | `subTotal` | `subTotal` / `totalAmount` | `number` (int) | Tổng trước giảm giá & VAT |
 | Tổng tiền giảm giá | `totalDiscount` | `discountAmount` | `number` (int) | Gồm giảm món + bill + điểm |
 | Thuế suất VAT (%) | `vatRate` | `vatRate` | `number` (float) | Mặc định 8.0, 10.0 hoặc 0.0 |
 | Tiền thuế VAT | `vatAmount` | `vatAmount` | `number` (int) | Tính trên số tiền sau giảm giá |
@@ -217,7 +226,7 @@ Mỗi báo cáo dưới đây được đặc tả tường minh gồm: Mục đ
 - **Bộ lọc:** Cửa hàng (`storeCode`), Khoảng thời gian (`dateRange`: Hôm nay, Hôm qua, 7 ngày, Tháng này, Tùy chọn).
 - **Các chỉ số chính hiển thị (KPI Cards):**
   1. *Doanh thu thuần*: $\text{NetRevenue} = \sum \text{finalAmount}$ (VND).
-  2. *Doanh thu gộp*: $\text{GrossRevenue} = \sum \text{subTotal}$ (VND).
+  2. *Tổng doanh thu*: $\text{GrossRevenue} = \sum \text{subTotal}$ (VND).
   3. *Tổng giảm giá*: $\text{TotalDiscount} = \sum \text{totalDiscount}$ (VND).
   4. *Tiền thuế VAT*: $\text{VatTotal} = \sum \text{vatAmount}$ (VND).
   5. *Giá vốn hàng bán (COGS)*: $\text{TotalCOGS} = \sum \text{cogs}$ (VND).
@@ -239,7 +248,7 @@ Mỗi báo cáo dưới đây được đặc tả tường minh gồm: Mục đ
 - **Các cột hiển thị:**
   1. *Thời gian*: Ngày (dd/MM/yyyy) hoặc Tháng (MM/yyyy) hoặc Tuần.
   2. *Số lượng đơn*: Số đơn `PAID`.
-  3. *Doanh thu gộp (VND)*: Căn phải, định dạng tiền tệ.
+  3. *Tổng doanh thu (VND)*: Căn phải, định dạng tiền tệ.
   4. *Giảm giá (VND)*: Căn phải.
   5. *Doanh thu thuần (VND)*: Căn phải, in đậm.
   6. *Tiền mặt (VND)*: Căn phải.
@@ -259,7 +268,7 @@ Mỗi báo cáo dưới đây được đặc tả tường minh gồm: Mục đ
   1. *STT*: Căn giữa.
   2. *Tên nhóm hàng*: Căn trái, in đậm.
   3. *Số lượng bán (Ly/Phần)*: Căn phải, định dạng số nguyên.
-  4. *Doanh thu gộp (VND)*: Căn phải.
+  4. *Tổng doanh thu (VND)*: Căn phải.
   5. *Giảm giá món (VND)*: Căn phải.
   6. *Doanh thu thực tế (VND)*: Căn phải, in đậm.
   7. *Giá vốn (COGS) (VND)*: Căn phải.
@@ -282,7 +291,7 @@ Mỗi báo cáo dưới đây được đặc tả tường minh gồm: Mục đ
   4. *Đơn vị tính*: Căn giữa (Ly, Đĩa, Gói).
   5. *Đơn giá niêm yết (VND)*: Căn phải.
   6. *Số lượng bán*: Căn phải, in đậm.
-  7. *Doanh thu gộp (VND)*: Căn phải.
+  7. *Tổng doanh thu (VND)*: Căn phải.
   8. *Giảm giá món (VND)*: Căn phải.
   9. *Doanh thu thực tế (VND)*: Căn phải, in đậm.
   10. *Giá vốn đơn vị (VND)*: Căn phải.
@@ -323,7 +332,7 @@ Mỗi báo cáo dưới đây được đặc tả tường minh gồm: Mục đ
 - **Các cột hiển thị (24 dòng tương ứng 24 giờ):**
   1. *Khung giờ*: Căn giữa (08:00 - 08:59, 09:00 - 09:59...).
   2. *Số lượng hóa đơn*: Căn phải.
-  3. *Doanh thu gộp (VND)*: Căn phải.
+  3. *Tổng doanh thu (VND)*: Căn phải.
   4. *Tổng giảm giá (VND)*: Căn phải.
   5. *Doanh thu thuần (VND)*: Căn phải, in đậm.
   6. *Tỷ lệ đóng góp ngày (%)*: Căn phải.
@@ -343,7 +352,7 @@ Mỗi báo cáo dưới đây được đặc tả tường minh gồm: Mục đ
 - **Các cột hiển thị:**
   1. *Hình thức thanh toán*: Căn trái, in đậm.
   2. *Số lượng giao dịch*: Căn phải.
-  3. *Doanh thu gộp (VND)*: Căn phải.
+  3. *Tổng doanh thu (VND)*: Căn phải.
   4. *Tổng giảm giá (VND)*: Căn phải.
   5. *Tiền thuế VAT (VND)*: Căn phải.
   6. *Số tiền thực thu (VND)*: Căn phải, in đậm.
@@ -454,7 +463,7 @@ Mỗi báo cáo dưới đây được đặc tả tường minh gồm: Mục đ
 - **Mục đích:** Báo cáo chốt sổ tổng hợp toàn diện cuối ngày gồm 4 phân hệ (Tổng hợp, Thu chi, Hàng hóa, Phòng bàn) để Chủ quán kiểm tra doanh số và in biên bản bàn giao.
 - **Cấu trúc 4 Phân hệ (4 Tabs):**
   - **Tab 1 - Tổng hợp:**
-    - Doanh thu gộp: $\sum \text{subTotal}$.
+    - Tổng doanh thu: $\sum \text{subTotal}$.
     - Giảm giá: Giảm giá món, Giảm giá bill/voucher, Tích điểm.
     - Doanh thu sau giảm giá: $\text{AfterDiscount}$.
     - Thuế GTGT VAT: $\sum \text{vatAmount}$.
@@ -494,7 +503,7 @@ Bộ dữ liệu `docs/report_golden.json` bao gồm 20 hóa đơn thực tế t
 | **Số hóa đơn bị hủy (CANCELLED)** | **2 đơn** | BILL_003 (50k) và BILL_015 (70k) |
 | **Số hóa đơn hoàn tiền (REFUNDED)**| **1 đơn** | BILL_019 (Hoàn 47k tiền mặt do order nhầm) |
 | **Tổng số lượt khách phục vụ** | **37 khách** | Tính trên 17 đơn hoàn tất |
-| **Doanh thu gộp (Gross Revenue)** | **1.167.000 đ** | Tổng `subTotal` của 17 đơn PAID |
+| **Tổng doanh thu (Gross Revenue)** | **1.167.000 đ** | Tổng `subTotal` của 17 đơn PAID |
 | **Giảm giá theo món (Item Discounts)**| **5.000 đ** | Đơn BILL_002 giảm 5k cho Trà đào |
 | **Giảm giá hóa đơn (Bill Discounts)**| **30.000 đ** | BILL_005 giảm 20k, BILL_012 giảm 10k |
 | **Giảm giá tích điểm (Points)** | **10.000 đ** | BILL_007 đổi 100 điểm giảm 10k |

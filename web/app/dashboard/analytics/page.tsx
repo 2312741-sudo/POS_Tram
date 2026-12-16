@@ -29,7 +29,7 @@ import {
 import { businessDayStartFor } from "@/lib/business-day";
 import { useDashboardData } from "@/lib/data-context";
 import { presetToYmdRange, useRangeBills } from "@/lib/use-bills-range";
-import { buildToppingLookup, splitLineParts } from "@/lib/topping-split";
+import { buildToppingLookup, splitBillLines } from "@/lib/topping-split";
 import {
   calculateOverviewReport,
   calculateHourlyReport,
@@ -173,20 +173,21 @@ export default function AnalyticsPage() {
     const map = new Map<string, { name: string; qty: number; netRevenue: number }>();
     filteredHistory.forEach((h) => {
       if ((h.status || "PAID").toUpperCase() !== "PAID") return;
-      const items = h.items || [];
-      items.forEach((it) => {
-        // Dữ liệu cũ có thể dùng productName / qty
+      // Dữ liệu cũ có thể dùng productName / qty
+      const items = (h.items || []).map((it) => {
         const legacy = it as { productName?: string; qty?: number };
-        const line = { ...it, name: it.name || legacy.productName || "Món chưa đặt tên", quantity: Number(it.quantity || legacy.qty || 1) };
-        // Topping tách thành dòng riêng, không gộp vào món gốc
-        for (const part of splitLineParts(line, toppingLookup)) {
+        return { ...it, name: it.name || legacy.productName || "Món chưa đặt tên", quantity: Number(it.quantity || legacy.qty || 1) };
+      });
+      // Topping tách thành dòng riêng; doanh thu thuần đã trừ cả giảm giá đơn chia về món
+      splitBillLines({ ...h, items }, toppingLookup).forEach(({ parts }) => {
+        for (const part of parts) {
           const n = part.name;
           if (!map.has(n)) {
             map.set(n, { name: n, qty: 0, netRevenue: 0 });
           }
           const entry = map.get(n)!;
           entry.qty += part.quantity;
-          entry.netRevenue += Math.max(0, part.grossRevenue - part.itemDiscount);
+          entry.netRevenue += part.netRevenue;
         }
       });
     });
@@ -527,14 +528,14 @@ export default function AnalyticsPage() {
                 { stt: 3, name: "Số hóa đơn bị hủy bỏ (CANCELLED)", val: formatNumber(overviewReport.cancelledBillsCount), note: "Hóa đơn hủy món / bàn" },
                 { stt: 4, name: "Số hóa đơn hoàn tiền (REFUNDED)", val: formatNumber(overviewReport.refundedBillsCount), note: "Hóa đơn hoàn tiền cho khách" },
                 { stt: 5, name: "Tổng số lượt khách phục vụ", val: formatNumber(overviewReport.totalGuests) + " khách", note: "Tổng số lượng khách tại bàn" },
-                { stt: 6, name: "Doanh thu gộp (Gross Revenue)", val: formatVND(overviewReport.grossRevenue), note: "Tổng tiền hàng theo menu trước giảm giá" },
+                { stt: 6, name: "Tổng doanh thu (Gross sale)", val: formatVND(overviewReport.grossRevenue), note: "Tổng tiền hàng theo menu trước giảm giá" },
                 { stt: 7, name: "Giảm giá theo từng món (Item Discount)", val: formatVND(overviewReport.itemDiscounts), note: "Chiết khấu trực tiếp trên món ăn" },
                 { stt: 8, name: "Giảm giá hóa đơn (Bill Discount / Voucher)", val: formatVND(overviewReport.billDiscounts), note: "Khuyến mãi voucher hoặc chiết khấu % tổng đơn" },
                 { stt: 9, name: "Giảm giá đổi điểm tích lũy", val: formatVND(overviewReport.pointsDiscounts), note: "Trừ điểm thưởng thành viên" },
                 { stt: 10, name: "Tổng giá trị giảm giá (Total Discount)", val: formatVND(overviewReport.totalDiscount), note: "Món + Hóa đơn + Đổi điểm" },
-                { stt: 11, name: "Doanh thu sau giảm giá (After Discount)", val: formatVND(overviewReport.afterDiscount), note: "Doanh thu gộp - Tổng giảm giá" },
+                { stt: 11, name: "Doanh thu sau giảm giá (After Discount)", val: formatVND(overviewReport.afterDiscount), note: "Tổng doanh thu - Tổng giảm giá" },
                 { stt: 12, name: "Tổng thuế giá trị gia tăng (VAT)", val: formatVND(overviewReport.vatTotal), note: "Thuế GTGT ghi nhận trên bill" },
-                { stt: 13, name: "Doanh thu thuần (Net Revenue)", val: formatVND(overviewReport.netRevenue), note: "Doanh thu sau giảm giá + Thuế VAT" },
+                { stt: 13, name: "Doanh thu thuần (Net sale)", val: formatVND(overviewReport.netRevenue), note: "Doanh thu sau giảm giá + Thuế VAT" },
                 { stt: 14, name: "Tiền hoàn trả lại khách (Refund)", val: formatVND(overviewReport.refundAmount), note: "Số tiền đã trả lại cho các đơn hoàn" },
                 { stt: 15, name: "Doanh thu thuần sau hoàn trả", val: formatVND(overviewReport.netRevenueWithoutRefund), note: "Doanh thu thuần - Tiền hoàn trả" },
                 { stt: 16, name: "Giá trị trung bình / đơn hoàn tất", val: formatVND(overviewReport.avgRevenuePerPaidBill), note: "Doanh thu thuần / Số đơn PAID" },
@@ -611,7 +612,7 @@ export default function AnalyticsPage() {
                 <tr style={{ borderBottom: "2px solid var(--border)", color: "var(--subtext)" }}>
                   <th style={{ padding: "10px 12px", textAlign: "left" }}>Khung giờ</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Số hóa đơn</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu gộp</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng doanh thu</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng giảm giá</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Thuế VAT</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thuần</th>

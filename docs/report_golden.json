@@ -1879,46 +1879,56 @@
         "quantity": 17,
         "grossRevenue": 465000,
         "itemDiscount": 5000,
-        "netRevenue": 460000,
+        "orderDiscount": 5882,
+        "totalDiscount": 10882,
+        "netRevenue": 454118,
         "costPrice": 169000,
-        "grossProfit": 291000,
-        "grossProfitMarginPercent": 63.26
+        "grossProfit": 285118,
+        "grossProfitMarginPercent": 62.79
       },
       {
         "category": "Cà Phê",
         "quantity": 13,
         "grossRevenue": 301000,
         "itemDiscount": 0,
-        "netRevenue": 301000,
+        "orderDiscount": 10000,
+        "totalDiscount": 10000,
+        "netRevenue": 291000,
         "costPrice": 98500,
-        "grossProfit": 202500,
-        "grossProfitMarginPercent": 67.28
+        "grossProfit": 192500,
+        "grossProfitMarginPercent": 66.15
       },
       {
         "category": "Ăn Vặt",
         "quantity": 7,
         "grossRevenue": 165000,
         "itemDiscount": 0,
-        "netRevenue": 165000,
+        "orderDiscount": 4118,
+        "totalDiscount": 4118,
+        "netRevenue": 160882,
         "costPrice": 69000,
-        "grossProfit": 96000,
-        "grossProfitMarginPercent": 58.18
+        "grossProfit": 91882,
+        "grossProfitMarginPercent": 57.11
       },
       {
         "category": "Sinh Tố",
         "quantity": 5,
         "grossRevenue": 205000,
         "itemDiscount": 0,
-        "netRevenue": 205000,
+        "orderDiscount": 20000,
+        "totalDiscount": 20000,
+        "netRevenue": 185000,
         "costPrice": 80000,
-        "grossProfit": 125000,
-        "grossProfitMarginPercent": 60.98
+        "grossProfit": 105000,
+        "grossProfitMarginPercent": 56.76
       },
       {
         "category": "Topping",
         "quantity": 5,
         "grossRevenue": 31000,
         "itemDiscount": 0,
+        "orderDiscount": 0,
+        "totalDiscount": 0,
         "netRevenue": 31000,
         "costPrice": 9500,
         "grossProfit": 21500,
@@ -1936,6 +1946,8 @@
         "quantity": 2,
         "grossRevenue": 16000,
         "itemDiscount": 0,
+        "orderDiscount": 0,
+        "totalDiscount": 0,
         "netRevenue": 16000,
         "costPrice": 5000,
         "grossProfit": 11000,
@@ -1951,6 +1963,8 @@
         "quantity": 3,
         "grossRevenue": 15000,
         "itemDiscount": 0,
+        "orderDiscount": 0,
+        "totalDiscount": 0,
         "netRevenue": 15000,
         "costPrice": 4500,
         "grossProfit": 10500,
@@ -1966,10 +1980,12 @@
         "quantity": 9,
         "grossRevenue": 225000,
         "itemDiscount": 0,
-        "netRevenue": 225000,
+        "orderDiscount": 5882,
+        "totalDiscount": 5882,
+        "netRevenue": 219118,
         "costPrice": 81000,
-        "grossProfit": 144000,
-        "grossProfitMarginPercent": 64
+        "grossProfit": 138118,
+        "grossProfitMarginPercent": 63.03
       },
       {
         "productId": 2,
@@ -1981,6 +1997,8 @@
         "quantity": 8,
         "grossRevenue": 240000,
         "itemDiscount": 5000,
+        "orderDiscount": 0,
+        "totalDiscount": 5000,
         "netRevenue": 235000,
         "costPrice": 88000,
         "grossProfit": 147000,
@@ -1996,10 +2014,12 @@
         "quantity": 8,
         "grossRevenue": 176000,
         "itemDiscount": 0,
-        "netRevenue": 176000,
+        "orderDiscount": 10000,
+        "totalDiscount": 10000,
+        "netRevenue": 166000,
         "costPrice": 56000,
-        "grossProfit": 120000,
-        "grossProfitMarginPercent": 68.18
+        "grossProfit": 110000,
+        "grossProfitMarginPercent": 66.27
       },
       {
         "productId": 4,
@@ -2011,6 +2031,8 @@
         "quantity": 5,
         "grossRevenue": 125000,
         "itemDiscount": 0,
+        "orderDiscount": 0,
+        "totalDiscount": 0,
         "netRevenue": 125000,
         "costPrice": 42500,
         "grossProfit": 82500,
@@ -2026,10 +2048,12 @@
         "quantity": 5,
         "grossRevenue": 205000,
         "itemDiscount": 0,
-        "netRevenue": 205000,
+        "orderDiscount": 20000,
+        "totalDiscount": 20000,
+        "netRevenue": 185000,
         "costPrice": 80000,
-        "grossProfit": 125000,
-        "grossProfitMarginPercent": 60.98
+        "grossProfit": 105000,
+        "grossProfitMarginPercent": 56.76
       },
       {
         "productId": 6,
@@ -2041,10 +2065,12 @@
         "quantity": 3,
         "grossRevenue": 105000,
         "itemDiscount": 0,
-        "netRevenue": 105000,
+        "orderDiscount": 4118,
+        "totalDiscount": 4118,
+        "netRevenue": 100882,
         "costPrice": 45000,
-        "grossProfit": 60000,
-        "grossProfitMarginPercent": 57.14
+        "grossProfit": 55882,
+        "grossProfitMarginPercent": 55.39
       },
       {
         "productId": 7,
@@ -2056,6 +2082,8 @@
         "quantity": 4,
         "grossRevenue": 60000,
         "itemDiscount": 0,
+        "orderDiscount": 0,
+        "totalDiscount": 0,
         "netRevenue": 60000,
         "costPrice": 24000,
         "grossProfit": 36000,
@@ -2069,21 +2097,21 @@
           "staffFullName": "Lê Văn Phục",
           "itemsCount": 23,
           "grossRevenue": 702000,
-          "netRevenue": 697000
+          "netRevenue": 677000
         },
         {
           "staffUsername": "phucvu2",
           "staffFullName": "Phạm Thị Vụ",
           "itemsCount": 14,
           "grossRevenue": 331000,
-          "netRevenue": 331000
+          "netRevenue": 321000
         },
         {
           "staffUsername": "thungan1",
           "staffFullName": "Nguyễn Thu Ngân",
           "itemsCount": 5,
           "grossRevenue": 134000,
-          "netRevenue": 134000
+          "netRevenue": 124000
         }
       ],
       "cashierStaff": [
@@ -2231,6 +2259,8 @@
             "quantity": 8,
             "grossRevenue": 240000,
             "itemDiscount": 5000,
+            "orderDiscount": 0,
+            "totalDiscount": 5000,
             "netRevenue": 235000,
             "costPrice": 88000,
             "grossProfit": 147000,
@@ -2246,10 +2276,12 @@
             "quantity": 9,
             "grossRevenue": 225000,
             "itemDiscount": 0,
-            "netRevenue": 225000,
+            "orderDiscount": 5882,
+            "totalDiscount": 5882,
+            "netRevenue": 219118,
             "costPrice": 81000,
-            "grossProfit": 144000,
-            "grossProfitMarginPercent": 64
+            "grossProfit": 138118,
+            "grossProfitMarginPercent": 63.03
           },
           {
             "productId": 5,
@@ -2261,10 +2293,12 @@
             "quantity": 5,
             "grossRevenue": 205000,
             "itemDiscount": 0,
-            "netRevenue": 205000,
+            "orderDiscount": 20000,
+            "totalDiscount": 20000,
+            "netRevenue": 185000,
             "costPrice": 80000,
-            "grossProfit": 125000,
-            "grossProfitMarginPercent": 60.98
+            "grossProfit": 105000,
+            "grossProfitMarginPercent": 56.76
           },
           {
             "productId": 3,
@@ -2276,10 +2310,12 @@
             "quantity": 8,
             "grossRevenue": 176000,
             "itemDiscount": 0,
-            "netRevenue": 176000,
+            "orderDiscount": 10000,
+            "totalDiscount": 10000,
+            "netRevenue": 166000,
             "costPrice": 56000,
-            "grossProfit": 120000,
-            "grossProfitMarginPercent": 68.18
+            "grossProfit": 110000,
+            "grossProfitMarginPercent": 66.27
           },
           {
             "productId": 4,
@@ -2291,6 +2327,8 @@
             "quantity": 5,
             "grossRevenue": 125000,
             "itemDiscount": 0,
+            "orderDiscount": 0,
+            "totalDiscount": 0,
             "netRevenue": 125000,
             "costPrice": 42500,
             "grossProfit": 82500,
@@ -2306,10 +2344,12 @@
             "quantity": 3,
             "grossRevenue": 105000,
             "itemDiscount": 0,
-            "netRevenue": 105000,
+            "orderDiscount": 4118,
+            "totalDiscount": 4118,
+            "netRevenue": 100882,
             "costPrice": 45000,
-            "grossProfit": 60000,
-            "grossProfitMarginPercent": 57.14
+            "grossProfit": 55882,
+            "grossProfitMarginPercent": 55.39
           },
           {
             "productId": 7,
@@ -2321,6 +2361,8 @@
             "quantity": 4,
             "grossRevenue": 60000,
             "itemDiscount": 0,
+            "orderDiscount": 0,
+            "totalDiscount": 0,
             "netRevenue": 60000,
             "costPrice": 24000,
             "grossProfit": 36000,
@@ -2336,6 +2378,8 @@
             "quantity": 2,
             "grossRevenue": 16000,
             "itemDiscount": 0,
+            "orderDiscount": 0,
+            "totalDiscount": 0,
             "netRevenue": 16000,
             "costPrice": 5000,
             "grossProfit": 11000,
@@ -2351,6 +2395,8 @@
             "quantity": 3,
             "grossRevenue": 15000,
             "itemDiscount": 0,
+            "orderDiscount": 0,
+            "totalDiscount": 0,
             "netRevenue": 15000,
             "costPrice": 4500,
             "grossProfit": 10500,

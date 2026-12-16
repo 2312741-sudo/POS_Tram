@@ -6,11 +6,10 @@
  *  - inReportRange / resolveReportRange: lọc theo NGÀY KINH DOANH (giờ bắt đầu ngày của cửa hàng, UTC+7).
  */
 import { resolveProductCode, type CodeLine, type ProductCodeMap } from "./product-code";
-import { splitLineParts, type ToppingLookup } from "./topping-split";
+import { splitBillLines, type ToppingLookup } from "./topping-split";
 import {
   billStatusOf,
   deduplicateBills,
-  extractBillItems,
   getBillTimestamp,
   getBusinessBillTimestamp,
   getUTC7Date,
@@ -105,8 +104,15 @@ export interface SoldItemRow {
   note: string;
   quantity: number;
   unitPrice: number;
+  /** Tổng doanh thu của dòng (trước giảm giá) */
   grossAmount: number;
+  /** Giảm giá món (giảm tay trên dòng món) */
+  itemDiscount: number;
+  /** Giảm giá đơn chia về dòng này */
+  orderDiscount: number;
+  /** Tổng giảm giá = giảm giá món + giảm giá đơn */
   discountAmount: number;
+  /** Doanh thu thuần = tổng doanh thu − tổng giảm giá */
   netAmount: number;
   /** Nhân viên order món (username / mã) — dùng để gộp */
   orderStaffId: string;
@@ -152,7 +158,8 @@ export function soldItemRows(
     const paidAt = getBillTimestamp(b);
     const billCode = b.billCode || b.orderCode || String(b.id || "").slice(0, 8);
     const cashier = b.cashierName || b.staffFullName || b.staffUsername || UNKNOWN_STAFF;
-    for (const it of extractBillItems(b)) {
+    // Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món
+    for (const { item: it, parts } of splitBillLines(b, lookupTopping)) {
       const staffName = String(it.orderedByName || b.orderStaff || "").trim() || String(it.orderedBy || "").trim() || UNKNOWN_STAFF;
       const staffId = String(it.orderedBy || "").trim() || staffName;
       const base = {
@@ -169,8 +176,7 @@ export function soldItemRows(
         paymentMethod: b.paymentMethod || "",
       };
       // Topping tách thành dòng riêng (số bán + doanh thu riêng, không gộp vào món gốc)
-      for (const part of splitLineParts(it, lookupTopping)) {
-        const net = Math.max(0, part.grossRevenue - part.itemDiscount);
+      for (const part of parts) {
         rows.push({
           ...base,
           productCode: part.isTopping ? part.code : resolveProductCode(it as unknown as CodeLine, productsMap),
@@ -181,8 +187,10 @@ export function soldItemRows(
           quantity: part.quantity,
           unitPrice: part.quantity > 0 ? Math.round(part.grossRevenue / part.quantity) : 0,
           grossAmount: part.grossRevenue,
-          discountAmount: part.itemDiscount,
-          netAmount: net,
+          itemDiscount: part.itemDiscount,
+          orderDiscount: part.orderDiscount,
+          discountAmount: part.discount,
+          netAmount: part.netRevenue,
         });
       }
     }

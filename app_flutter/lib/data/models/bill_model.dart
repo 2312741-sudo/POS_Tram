@@ -396,6 +396,14 @@ class BillModel {
   /// Tổng giảm giá theo món (lineDiscountTotal) của hóa đơn.
   int get itemDiscountTotal => items.fold(0, (s, i) => s + i.lineDiscountTotal);
 
+  /// Tổng giảm giá dùng cho báo cáo theo món: totalDiscount; hóa đơn cũ thiếu thì cộng giảm trên dòng món
+  /// + giảm giá đơn (discounts) + đổi điểm (khớp billReportTotalDiscount bên web).
+  int get reportTotalDiscount {
+    if (totalDiscount > 0) return totalDiscount;
+    final order = discounts.fold<int>(0, (s, d) => s + (d.amount > 0 ? d.amount : 0));
+    return itemDiscountTotal + order + (pointsDiscount > 0 ? pointsDiscount : 0);
+  }
+
   static const _itemLevelCampaigns = {'BUYXGETY', 'ORDERVALUEITEMBENEFIT', 'ITEMPRICERULE'};
 
   /// Khuyến mãi THEO MÓN trong discounts (combo / mua X tặng Y, tặng-giảm món theo giá trị đơn, đồng giá) —

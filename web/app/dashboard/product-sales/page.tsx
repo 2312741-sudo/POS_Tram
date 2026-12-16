@@ -591,8 +591,8 @@ export default function ProductSalesReportPage() {
                   <th style={{ padding: "10px 12px", textAlign: "center" }}>ĐVT</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Đơn giá</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>SL bán</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu gộp</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Giảm giá món</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng doanh thu</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Giảm giá (món + đơn)</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thực tế</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Giá vốn / ly</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Lợi nhuận gộp</th>
@@ -620,8 +620,8 @@ export default function ProductSalesReportPage() {
                         {p.quantity}
                       </td>
                       <td style={{ padding: "10px 12px", textAlign: "right" }}>{formatVND(p.grossRevenue)}</td>
-                      <td style={{ padding: "10px 12px", textAlign: "right", color: p.itemDiscount > 0 ? "#C93B2B" : "var(--muted)" }}>
-                        {formatVND(p.itemDiscount)}
+                      <td style={{ padding: "10px 12px", textAlign: "right", color: p.totalDiscount > 0 ? "#C93B2B" : "var(--muted)" }}>
+                        {formatVND(p.totalDiscount)}
                       </td>
                       <td style={{ padding: "10px 12px", textAlign: "right", fontWeight: "800", color: "var(--primary)", background: "var(--primary-light)" }}>
                         {formatVND(p.netRevenue)}
@@ -665,8 +665,8 @@ export default function ProductSalesReportPage() {
                   <th style={{ padding: "10px 12px" }}>STT</th>
                   <th style={{ padding: "10px 12px" }}>Nhóm hàng / Danh mục</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Số lượng bán</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu gộp</th>
-                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Giảm giá món</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng doanh thu</th>
+                  <th style={{ padding: "10px 12px", textAlign: "right" }}>Giảm giá (món + đơn)</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thực tế</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Giá vốn (COGS)</th>
                   <th style={{ padding: "10px 12px", textAlign: "right" }}>Lợi nhuận gộp</th>
@@ -688,8 +688,8 @@ export default function ProductSalesReportPage() {
                       <td style={{ padding: "10px 12px", fontWeight: "700", color: "var(--text)" }}>{cat.category}</td>
                       <td style={{ padding: "10px 12px", textAlign: "right", fontWeight: "600" }}>{cat.quantity}</td>
                       <td style={{ padding: "10px 12px", textAlign: "right" }}>{formatVND(cat.grossRevenue)}</td>
-                      <td style={{ padding: "10px 12px", textAlign: "right", color: cat.itemDiscount > 0 ? "#C93B2B" : "var(--muted)" }}>
-                        {formatVND(cat.itemDiscount)}
+                      <td style={{ padding: "10px 12px", textAlign: "right", color: cat.totalDiscount > 0 ? "#C93B2B" : "var(--muted)" }}>
+                        {formatVND(cat.totalDiscount)}
                       </td>
                       <td style={{ padding: "10px 12px", textAlign: "right", fontWeight: "800", color: "var(--primary)", background: "var(--primary-light)" }}>
                         {formatVND(cat.netRevenue)}

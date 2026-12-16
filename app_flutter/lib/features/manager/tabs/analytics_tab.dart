@@ -260,13 +260,15 @@ class _AnalyticsTabState extends State<AnalyticsTab> {
   List<Map<String, dynamic>> get _top10Products {
     final Map<String, Map<String, dynamic>> map = {};
     for (final b in _filteredBills) {
-      for (final item in b.items) {
+      // Doanh thu thuần đã trừ cả giảm giá đơn chia về món
+      for (final line in splitBillLines(b.items, b.reportTotalDiscount, (it) => splitLineParts(it, mainKey: it.name, mainUnitCost: 0))) {
+        final item = line.item;
         // Topping đếm riêng (số bán + doanh thu), không gộp vào món gốc
-        for (final part in splitLineParts(item, mainKey: item.name, mainUnitCost: 0)) {
+        for (final part in line.parts) {
           final key = part.isTopping ? part.key : item.name;
           final e = map.putIfAbsent(key, () => {'name': part.name, 'qty': 0, 'revenue': 0});
           e['qty'] = (e['qty'] as int) + part.quantity;
-          e['revenue'] = (e['revenue'] as int) + (part.grossRevenue - part.itemDiscount);
+          e['revenue'] = (e['revenue'] as int) + part.netRevenue;
         }
       }
     }

@@ -87,27 +87,31 @@ class BillReportRows {
     'Tùy chọn',
     'Số lượng',
     'Đơn giá',
-    'Thành tiền gộp',
+    'Thành tiền trước giảm',
     'Giảm giá món',
+    'Giảm giá đơn chia về món',
     'Thành tiền',
   ];
 
   /// Mỗi món một dòng; topping tách thành dòng riêng ngay dưới món gốc (số lượng + tiền riêng).
+  /// Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món → Thành tiền = sau mọi giảm giá.
   static List<List<dynamic>> itemRows(BillModel b, {Map<int, ProductModel>? productsMap}) => [
-        for (final i in b.items)
-          for (final part in splitLineParts(i, mainKey: i.name, mainUnitCost: 0, productsMap: productsMap))
+        for (final line in splitBillLines(b.items, b.reportTotalDiscount,
+            (i) => splitLineParts(i, mainKey: i.name, mainUnitCost: 0, productsMap: productsMap)))
+          for (final part in line.parts)
             <dynamic>[
               b.billCode,
               statusLabel(b.status),
               b.tableName,
-              part.isTopping ? part.code : ReportCalculator.resolveProductCode(i.productId, i.name, productsMap),
-              part.isTopping ? '+ ${part.name}' : i.name,
-              part.isTopping ? 'Topping (kèm ${part.parentName})' : _optionsWithoutToppings(i),
+              part.isTopping ? part.code : ReportCalculator.resolveProductCode(line.item.productId, line.item.name, productsMap),
+              part.isTopping ? '+ ${part.name}' : line.item.name,
+              part.isTopping ? 'Topping (kèm ${part.parentName})' : _optionsWithoutToppings(line.item),
               part.quantity,
               part.quantity > 0 ? (part.grossRevenue / part.quantity).round() : 0,
               part.grossRevenue,
               part.itemDiscount,
-              part.grossRevenue - part.itemDiscount,
+              part.orderDiscount,
+              part.netRevenue,
             ],
       ];
 

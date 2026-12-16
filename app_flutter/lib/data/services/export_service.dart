@@ -109,6 +109,7 @@ class ExportService {
           TextCellValue('Số lượng'),
           TextCellValue('Đơn giá (VNĐ)'),
           TextCellValue('Giảm giá món (VNĐ)'),
+          TextCellValue('Giảm giá đơn chia về món (VNĐ)'),
           TextCellValue('Thành tiền (VNĐ)'),
           TextCellValue('Người nhận order món'),
           TextCellValue('Người thanh toán'),
@@ -116,12 +117,16 @@ class ExportService {
         ]);
 
         for (final b in bills) {
-          for (final item in b.items) {
+          // Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món
+          final lines = splitBillLines(b.items, b.reportTotalDiscount,
+              (it) => splitLineParts(it, mainKey: it.name, mainUnitCost: 0, productsMap: productsMap));
+          for (final line in lines) {
+            final item = line.item;
             final orderTime = item.orderedAt != null
                 ? DateFormat('dd/MM/yyyy HH:mm').format(DateTime.fromMillisecondsSinceEpoch(item.orderedAt!))
                 : DateFormat('dd/MM/yyyy HH:mm').format(DateTime.fromMillisecondsSinceEpoch(b.createdAt));
             // Topping tách thành dòng riêng (số lượng + tiền riêng)
-            for (final part in splitLineParts(item, mainKey: item.name, mainUnitCost: 0, productsMap: productsMap)) {
+            for (final part in line.parts) {
               itemSheet.appendRow([
                 TextCellValue(b.billCode),
                 TextCellValue(b.tableName),
@@ -134,7 +139,8 @@ class ExportService {
                 DoubleCellValue(part.quantity.toDouble()),
                 DoubleCellValue(part.quantity > 0 ? (part.grossRevenue / part.quantity).roundToDouble() : 0),
                 DoubleCellValue(part.itemDiscount.toDouble()),
-                DoubleCellValue((part.grossRevenue - part.itemDiscount).toDouble()),
+                DoubleCellValue(part.orderDiscount.toDouble()),
+                DoubleCellValue(part.netRevenue.toDouble()),
                 TextCellValue(item.orderedByName.isNotEmpty ? item.orderedByName : b.orderStaffSummary),
                 TextCellValue(b.staffFullName.isNotEmpty ? b.staffFullName : b.staffUsername),
                 TextCellValue(orderTime),

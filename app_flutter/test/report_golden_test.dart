@@ -143,6 +143,8 @@ void main() {
         expect(item.quantity, equals(expItem['quantity']));
         expect(item.grossRevenue, equals(expItem['grossRevenue']));
         expect(item.itemDiscount, equals(expItem['itemDiscount']));
+        expect(item.orderDiscount, equals(expItem['orderDiscount']));
+        expect(item.totalDiscount, equals(expItem['totalDiscount']));
         expect(item.netRevenue, equals(expItem['netRevenue']));
         expect(item.costPrice, equals(expItem['costPrice']));
         expect(item.grossProfit, equals(expItem['grossProfit']));
@@ -172,6 +174,8 @@ void main() {
         expect(item.quantity, equals(expItem['quantity']));
         expect(item.grossRevenue, equals(expItem['grossRevenue']));
         expect(item.itemDiscount, equals(expItem['itemDiscount']));
+        expect(item.orderDiscount, equals(expItem['orderDiscount']));
+        expect(item.totalDiscount, equals(expItem['totalDiscount']));
         expect(item.netRevenue, equals(expItem['netRevenue']));
         expect(item.costPrice, equals(expItem['costPrice']));
         expect(item.grossProfit, equals(expItem['grossProfit']));
@@ -372,6 +376,8 @@ void main() {
         expect(p.quantity, equals(expP['quantity']));
         expect(p.grossRevenue, equals(expP['grossRevenue']));
         expect(p.itemDiscount, equals(expP['itemDiscount']));
+        expect(p.orderDiscount, equals(expP['orderDiscount']));
+        expect(p.totalDiscount, equals(expP['totalDiscount']));
         expect(p.netRevenue, equals(expP['netRevenue']));
         expect(p.costPrice, equals(expP['costPrice']));
         expect(p.grossProfit, equals(expP['grossProfit']));

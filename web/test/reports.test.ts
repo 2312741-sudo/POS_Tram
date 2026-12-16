@@ -94,6 +94,8 @@ describe("POS Trạm - Core Reports Pure Functions vs docs/report_golden.json", 
       expect(match!.quantity).toBe(exp.quantity);
       expect(match!.grossRevenue).toBe(exp.grossRevenue);
       expect(match!.itemDiscount).toBe(exp.itemDiscount);
+      expect(match!.orderDiscount).toBe(exp.orderDiscount);
+      expect(match!.totalDiscount).toBe(exp.totalDiscount);
       expect(match!.netRevenue).toBe(exp.netRevenue);
       expect(match!.costPrice).toBe(exp.costPrice);
       expect(match!.grossProfit).toBe(exp.grossProfit);
@@ -117,6 +119,8 @@ describe("POS Trạm - Core Reports Pure Functions vs docs/report_golden.json", 
       expect(match!.quantity).toBe(exp.quantity);
       expect(match!.grossRevenue).toBe(exp.grossRevenue);
       expect(match!.itemDiscount).toBe(exp.itemDiscount);
+      expect(match!.orderDiscount).toBe(exp.orderDiscount);
+      expect(match!.totalDiscount).toBe(exp.totalDiscount);
       expect(match!.netRevenue).toBe(exp.netRevenue);
       expect(match!.costPrice).toBe(exp.costPrice);
       expect(match!.grossProfit).toBe(exp.grossProfit);
@@ -254,9 +258,10 @@ describe("POS Trạm - Core Reports Pure Functions vs docs/report_golden.json", 
     const gpReport = calculateGrossProfitReport(goldenData.bills, productsMap);
     // 42 phần món + 5 phần topping (topping tách dòng riêng)
     expect(gpReport.summary.totalQuantity).toBe(47);
-    expect(gpReport.summary.netRevenue).toBe(1162000);
+    // Doanh thu thuần = tổng doanh thu − giảm giá món − giảm giá đơn (khớp "sau giảm giá" của Tổng quan)
+    expect(gpReport.summary.netRevenue).toBe(1122000);
     expect(gpReport.summary.totalCOGS).toBe(426000);
-    expect(gpReport.summary.grossProfit).toBe(736000);
+    expect(gpReport.summary.grossProfit).toBe(696000);
   });
 
   it("Báo cáo 12: Báo cáo Cuối ngày (End-Of-Day Z-Report) khớp cả 4 Tabs 100%", () => {

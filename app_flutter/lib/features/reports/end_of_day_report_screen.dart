@@ -587,14 +587,18 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
               ? bill.orderStaffSummary
               : (bill.staffUsername.isNotEmpty ? bill.staffUsername : 'Nhân viên chung'));
 
-      for (final item in bill.items) {
+      // Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món → doanh thu = doanh thu thuần
+      final lines = splitBillLines(bill.items, bill.reportTotalDiscount,
+          (it) => splitLineParts(it, mainKey: it.name.trim(), mainUnitCost: 0, productsMap: _productsMap));
+      for (final line in lines) {
+        final item = line.item;
         final itemStaff = item.orderedByName.isNotEmpty ? item.orderedByName : billStaff;
         if (_selectedStaff != 'ALL' && itemStaff != _selectedStaff) {
           continue;
         }
 
         // Topping tách thành dòng riêng (số bán + doanh thu), không gộp vào món gốc
-        for (final part in splitLineParts(item, mainKey: item.name.trim(), mainUnitCost: 0, productsMap: _productsMap)) {
+        for (final part in line.parts) {
           // Gom theo mã món: Thạch dừa gọi riêng và gọi làm topping cùng một dòng
           final key = part.isTopping ? productMergeKey(part.code, part.name) : productMergeKey(_codeOf(item.productId, item.name.trim()), item.name.trim());
           final entry = productMap.putIfAbsent(key, () => {
@@ -609,7 +613,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
                 'staffSales': <String, int>{},
               });
           entry['quantity'] = (entry['quantity'] as int) + part.quantity;
-          entry['revenue'] = (entry['revenue'] as int) + (part.grossRevenue - part.itemDiscount);
+          entry['revenue'] = (entry['revenue'] as int) + part.netRevenue;
           final staffMap = entry['staffSales'] as Map<String, int>;
           staffMap[itemStaff] = (staffMap[itemStaff] ?? 0) + part.quantity;
         }
@@ -1078,14 +1082,18 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
               : (bill.orderStaffSummary.isNotEmpty
                   ? bill.orderStaffSummary
                   : (bill.staffUsername.isNotEmpty ? bill.staffUsername : 'Nhân viên chung'));
-          for (final item in bill.items) {
+          // Doanh thu thuần đã trừ cả giảm giá đơn chia về món
+          final lines = splitBillLines(bill.items, bill.reportTotalDiscount,
+              (it) => splitLineParts(it, mainKey: it.name.trim(), mainUnitCost: 0, productsMap: _productsMap));
+          for (final line in lines) {
+            final item = line.item;
             final itemStaff = item.orderedByName.isNotEmpty ? item.orderedByName : billStaff;
             if (!staffMap.containsKey(itemStaff)) {
               staffMap[itemStaff] = {};
             }
             final pMap = staffMap[itemStaff]!;
             // Topping tách thành dòng riêng
-            for (final part in splitLineParts(item, mainKey: item.name.trim(), mainUnitCost: 0, productsMap: _productsMap)) {
+            for (final part in line.parts) {
               // Gom theo mã món: Thạch dừa gọi riêng và gọi làm topping cùng một dòng
               final key = part.isTopping ? productMergeKey(part.code, part.name) : productMergeKey(_codeOf(item.productId, item.name.trim()), item.name.trim());
               final e = pMap.putIfAbsent(key, () => {
@@ -1096,7 +1104,7 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
                     'revenue': 0,
                   });
               e['quantity'] = (e['quantity'] as int) + part.quantity;
-              e['revenue'] = (e['revenue'] as int) + (part.grossRevenue - part.itemDiscount);
+              e['revenue'] = (e['revenue'] as int) + part.netRevenue;
             }
           }
         }
@@ -1491,13 +1499,13 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
       final t1 = z.tab1TongHop;
       final t2 = z.tab2ThuChi;
       final rows = [
-        ['Doanh thu gộp (Gross Revenue)', ReportExportService.formatCurrency(t1.grossRevenue), 'VND'],
+        ['Tổng doanh thu (Gross sale)', ReportExportService.formatCurrency(t1.grossRevenue), 'VND'],
         ['Tổng giảm giá món', ReportExportService.formatCurrency(t1.itemDiscounts), 'VND'],
         ['Tổng giảm giá hóa đơn', ReportExportService.formatCurrency(t1.billDiscounts), 'VND'],
         ['Tổng chiết khấu / Giảm giá', ReportExportService.formatCurrency(t1.totalDiscount), 'VND'],
         ['Doanh thu sau chiết khấu', ReportExportService.formatCurrency(t1.afterDiscount), 'VND'],
         ['Tiền thuế GTGT (VAT)', ReportExportService.formatCurrency(t1.vatTotal), 'VND'],
-        ['Doanh thu thuần (Net Revenue)', ReportExportService.formatCurrency(t1.netRevenue), 'VND'],
+        ['Doanh thu thuần (Net sale)', ReportExportService.formatCurrency(t1.netRevenue), 'VND'],
         ['Tiền hoàn trả hàng', ReportExportService.formatCurrency(t1.refundAmount), 'VND'],
         ['Doanh thu thực thu cuối ngày', ReportExportService.formatCurrency(t1.netRevenueWithoutRefund), 'VND'],
         ['Số hóa đơn đã thanh toán', t1.paidBillsCount, 'Đơn'],
@@ -1560,13 +1568,13 @@ class _EndOfDayReportScreenState extends State<EndOfDayReportScreen>
       final t1 = z.tab1TongHop;
       final t2 = z.tab2ThuChi;
       final rows = [
-        ['Doanh thu gộp (Gross Revenue)', ReportExportService.formatCurrency(t1.grossRevenue), 'VND'],
+        ['Tổng doanh thu (Gross sale)', ReportExportService.formatCurrency(t1.grossRevenue), 'VND'],
         ['Tổng giảm giá món', ReportExportService.formatCurrency(t1.itemDiscounts), 'VND'],
         ['Tổng giảm giá hóa đơn', ReportExportService.formatCurrency(t1.billDiscounts), 'VND'],
         ['Tổng chiết khấu / Giảm giá', ReportExportService.formatCurrency(t1.totalDiscount), 'VND'],
         ['Doanh thu sau chiết khấu', ReportExportService.formatCurrency(t1.afterDiscount), 'VND'],
         ['Tiền thuế GTGT (VAT)', ReportExportService.formatCurrency(t1.vatTotal), 'VND'],
-        ['Doanh thu thuần (Net Revenue)', ReportExportService.formatCurrency(t1.netRevenue), 'VND'],
+        ['Doanh thu thuần (Net sale)', ReportExportService.formatCurrency(t1.netRevenue), 'VND'],
         ['Tiền hoàn trả hàng', ReportExportService.formatCurrency(t1.refundAmount), 'VND'],
         ['Doanh thu thực thu cuối ngày', ReportExportService.formatCurrency(t1.netRevenueWithoutRefund), 'VND'],
         ['Số hóa đơn đã thanh toán', t1.paidBillsCount, 'Đơn'],

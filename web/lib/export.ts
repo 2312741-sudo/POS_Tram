@@ -46,7 +46,7 @@ import {
   deduplicateBills,
   type ProductLookup, findProductForLine } from "./reports";
 import { soldItemRows, staffItemSummary } from "./staff-sales-report";
-import { splitLineParts, type ToppingLookup } from "./topping-split";
+import { splitBillLines, splitLineParts, type ToppingLookup } from "./topping-split";
 import { billRemovedItems, type DeletionReport } from "./item-deletion";
 import type { CampaignReport } from "./promotion-report";
 
@@ -361,14 +361,14 @@ export function exportOverviewReport(data: OverviewReportResult, storeInfo?: Rep
     ["Số hóa đơn bị hủy (CANCELLED)", data.cancelledBillsCount],
     ["Số hóa đơn hoàn tiền (REFUNDED)", data.refundedBillsCount],
     ["Tổng số lượt khách phục vụ", data.totalGuests],
-    ["Doanh thu gộp (Gross Revenue)", data.grossRevenue],
+    ["Tổng doanh thu (Gross sale)", data.grossRevenue],
     ["Giảm giá theo món (Item Discount)", data.itemDiscounts],
     ["Giảm giá hóa đơn (Bill Discount / Voucher)", data.billDiscounts],
     ["Giảm giá đổi điểm (Points Discount)", data.pointsDiscounts],
     ["Tổng giá trị giảm giá (Total Discount)", data.totalDiscount],
     ["Doanh thu sau giảm giá (After Discount)", data.afterDiscount],
     ["Tổng tiền thuế GTGT (VAT)", data.vatTotal],
-    ["Doanh thu thuần (Net Revenue)", data.netRevenue],
+    ["Doanh thu thuần (Net sale)", data.netRevenue],
     ["Tiền hoàn trả khách (Refund)", data.refundAmount],
     ["Doanh thu thuần sau hoàn trả", data.netRevenueWithoutRefund],
     ["Giá trị trung bình / đơn hoàn tất", data.avgRevenuePerPaidBill],
@@ -401,7 +401,7 @@ export function exportRevenueByPeriodReport(items: PeriodRevenueItem[], storeInf
   const headers = [
     "Thời gian",
     "Số đơn",
-    "Doanh thu gộp",
+    "Tổng doanh thu",
     "Tổng giảm giá",
     "Tiền thuế VAT",
     "Doanh thu thuần",
@@ -471,8 +471,8 @@ export function exportCategorySalesReport(items: CategoryReportItem[], storeInfo
     "STT",
     "Nhóm hàng / Danh mục",
     "Số lượng bán",
-    "Doanh thu gộp",
-    "Giảm giá món",
+    "Tổng doanh thu",
+    "Giảm giá (món + đơn)",
     "Doanh thu thực tế",
     "Giá vốn (COGS)",
     "Lợi nhuận gộp",
@@ -485,7 +485,7 @@ export function exportCategorySalesReport(items: CategoryReportItem[], storeInfo
     it.category,
     it.quantity,
     it.grossRevenue,
-    it.itemDiscount,
+    it.totalDiscount,
     it.netRevenue,
     it.costPrice,
     it.grossProfit,
@@ -495,7 +495,7 @@ export function exportCategorySalesReport(items: CategoryReportItem[], storeInfo
 
   const totalQty = items.reduce((s, i) => s + i.quantity, 0);
   const totalGross = items.reduce((s, i) => s + i.grossRevenue, 0);
-  const totalDisc = items.reduce((s, i) => s + i.itemDiscount, 0);
+  const totalDisc = items.reduce((s, i) => s + i.totalDiscount, 0);
   const totalNet = items.reduce((s, i) => s + i.netRevenue, 0);
   const totalCogs = items.reduce((s, i) => s + i.costPrice, 0);
   const totalProfit = items.reduce((s, i) => s + i.grossProfit, 0);
@@ -542,8 +542,8 @@ export function exportProductSalesReport(items: ProductReportItem[], storeInfo?:
     "ĐVT",
     "Đơn giá niêm yết",
     "Số lượng bán",
-    "Doanh thu gộp",
-    "Giảm giá món",
+    "Tổng doanh thu",
+    "Giảm giá (món + đơn)",
     "Doanh thu thực tế",
     "Giá vốn đơn vị",
     "Lợi nhuận gộp",
@@ -558,7 +558,7 @@ export function exportProductSalesReport(items: ProductReportItem[], storeInfo?:
     it.basePrice,
     it.quantity,
     it.grossRevenue,
-    it.itemDiscount,
+    it.totalDiscount,
     it.netRevenue,
     it.quantity > 0 ? Math.round(it.costPrice / it.quantity) : 0,
     it.grossProfit,
@@ -567,7 +567,7 @@ export function exportProductSalesReport(items: ProductReportItem[], storeInfo?:
 
   const totalQty = items.reduce((s, i) => s + i.quantity, 0);
   const totalGross = items.reduce((s, i) => s + i.grossRevenue, 0);
-  const totalDisc = items.reduce((s, i) => s + i.itemDiscount, 0);
+  const totalDisc = items.reduce((s, i) => s + i.totalDiscount, 0);
   const totalNet = items.reduce((s, i) => s + i.netRevenue, 0);
   const totalProfit = items.reduce((s, i) => s + i.grossProfit, 0);
   const avgMargin = totalNet > 0 ? Number(((totalProfit / totalNet) * 100).toFixed(2)) : 0;
@@ -660,7 +660,7 @@ export function exportHourlyReport(items: HourlyReportItem[], storeInfo?: Report
   const headers = [
     "Khung giờ",
     "Số lượng hóa đơn",
-    "Doanh thu gộp",
+    "Tổng doanh thu",
     "Tổng giảm giá",
     "Tiền thuế VAT",
     "Doanh thu thuần",
@@ -709,7 +709,7 @@ export function exportPaymentMethodsReport(data: Record<string, PaymentMethodSum
   const headers = [
     "Hình thức thanh toán",
     "Số lượng giao dịch",
-    "Doanh thu gộp",
+    "Tổng doanh thu",
     "Tổng giảm giá",
     "Tiền thuế VAT",
     "Số tiền thực thu",
@@ -1033,7 +1033,7 @@ export function exportShiftPromotionsExcel(
     "Bàn / Phòng",
     "Thời gian",
     "Thu ngân",
-    "Tiền hàng (gộp)",
+    "Tiền hàng (trước giảm)",
     "Giảm giá món",
     "Voucher / KM",
     "Điểm dùng",
@@ -1192,7 +1192,7 @@ export function exportGrossProfitReport(data: GrossProfitReportResult, storeInfo
 export function exportEndOfDayZReport(data: EndOfDayReportData, storeInfo?: ReportStoreInfo) {
   const headers = ["Chỉ số", "Phân hệ / Diễn giải", "Giá trị ghi nhận (VNĐ / Đơn vị)"];
   const rows: (string | number)[][] = [
-    ["1. TỔNG HỢP", "Doanh thu gộp", data.tab1_tongHop.grossRevenue],
+    ["1. TỔNG HỢP", "Tổng doanh thu", data.tab1_tongHop.grossRevenue],
     ["1. TỔNG HỢP", "Giảm giá món", data.tab1_tongHop.itemDiscounts],
     ["1. TỔNG HỢP", "Giảm giá đơn / Voucher", data.tab1_tongHop.billDiscounts],
     ["1. TỔNG HỢP", "Tổng giá trị giảm giá", data.tab1_tongHop.totalDiscount],
@@ -1336,12 +1336,13 @@ export function exportHistory(data: HistoryOrder[], productsMap?: ProductCodeMap
     const statusText = billStatusLabel(item.status);
 
     if (Array.isArray(item.items) && item.items.length > 0) {
-      item.items.forEach((it: OrderItem) => {
+      // Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món
+      splitBillLines(item, lookupTopping).forEach(({ item: it, parts }) => {
         const orderTime = it.orderedAt
           ? format(new Date(typeof it.orderedAt === "number" ? it.orderedAt : new Date(it.orderedAt).getTime()), "dd/MM/yyyy HH:mm", { locale: vi })
           : billClosedTime;
         // Topping tách thành dòng riêng (số lượng + tiền riêng, không gộp vào món gốc)
-        for (const part of splitLineParts(it, lookupTopping)) {
+        for (const part of parts) {
           itemRows.push({
             "Mã HĐ": billCode,
             "Mã đặt món": orderCode,
@@ -1354,8 +1355,10 @@ export function exportHistory(data: HistoryOrder[], productsMap?: ProductCodeMap
             "Ghi chú": part.isTopping ? "" : it.note || "",
             "Số lượng": part.quantity,
             "Đơn giá (VNĐ)": part.quantity > 0 ? Math.round(part.grossRevenue / part.quantity) : 0,
+            "Thành tiền trước giảm (VNĐ)": part.grossRevenue,
             "Giảm giá món (VNĐ)": part.itemDiscount,
-            "Thành tiền (VNĐ)": Math.max(0, part.grossRevenue - part.itemDiscount),
+            "Giảm giá đơn chia về món (VNĐ)": part.orderDiscount,
+            "Thành tiền (VNĐ)": part.netRevenue,
             "Người nhận order món": it.orderedByName || item.orderStaff || "—",
             "Thời gian gọi món": orderTime,
             "Người thanh toán HĐ": cashier,
@@ -1662,7 +1665,7 @@ export function buildReportsWorkbook(input: ReportsWorkbookInput): XLSX.WorkBook
     ["Số hóa đơn hoàn thành", o.paidBillsCount],
     ["Số hóa đơn hủy", o.cancelledBillsCount],
     ["Số khách", o.totalGuests],
-    ["Doanh thu gộp (VNĐ)", o.grossRevenue],
+    ["Tổng doanh thu (VNĐ)", o.grossRevenue],
     ["Giảm giá món (VNĐ)", o.itemDiscounts],
     ["Giảm giá đơn / voucher (VNĐ)", o.billDiscounts],
     ["Giảm giá đổi điểm (VNĐ)", o.pointsDiscounts],
@@ -1678,25 +1681,25 @@ export function buildReportsWorkbook(input: ReportsWorkbookInput): XLSX.WorkBook
 
   // 2. Doanh thu theo ngày
   add("Doanh thu theo ngày", reportSheet("DOANH THU THEO NGÀY", info,
-    ["Ngày", "Số HĐ", "Doanh thu gộp", "Giảm giá", "VAT", "Doanh thu thuần", "Tiền mặt", "Chuyển khoản", "Thẻ"],
+    ["Ngày", "Số HĐ", "Tổng doanh thu", "Giảm giá", "VAT", "Doanh thu thuần", "Tiền mặt", "Chuyển khoản", "Thẻ"],
     calculateRevenueByPeriod(bills, "DAY").map((p) => [p.periodLabel, p.billCount, p.grossRevenue, p.discountAmount, p.vatAmount, p.netRevenue, p.cashRevenue, p.qrRevenue, p.cardRevenue]),
     [14, 8, 16, 12, 10, 16, 14, 14, 10]));
 
   // 3. Thanh toán
-  add("Thanh toán", reportSheet("HÌNH THỨC THANH TOÁN", info, ["Hình thức", "Số HĐ", "Doanh thu gộp", "Giảm giá", "VAT", "Thực thu", "Tỷ trọng (%)"],
+  add("Thanh toán", reportSheet("HÌNH THỨC THANH TOÁN", info, ["Hình thức", "Số HĐ", "Tổng doanh thu", "Giảm giá", "VAT", "Thực thu", "Tỷ trọng (%)"],
     Object.entries(calculatePaymentMethodsReport(bills)).map(([m, s]) => [payLabel(m), s.billCount, s.grossRevenue, s.totalDiscount, s.vatAmount, s.finalAmount, s.proportion ?? 0]),
     [22, 8, 16, 12, 10, 16, 12]));
 
   // 4. Hàng hóa (topping là dòng riêng)
   add("Hàng hóa", reportSheet("HIỆU SUẤT HÀNG HÓA (topping tách dòng riêng)", info,
-    ["Mã món", "Tên món", "Nhóm", "ĐVT", "Số lượng", "Doanh thu gộp", "Giảm giá", "Doanh thu thuần", "Giá vốn", "Lợi nhuận gộp", "Tỷ suất (%)"],
-    calculateProductReport(bills, productsMap).map((p) => [p.productCode, p.productName, p.category, p.unit, p.quantity, p.grossRevenue, p.itemDiscount, p.netRevenue, p.costPrice, p.grossProfit, p.grossProfitMarginPercent]),
+    ["Mã món", "Tên món", "Nhóm", "ĐVT", "Số lượng", "Tổng doanh thu", "Giảm giá (món + đơn)", "Doanh thu thuần", "Giá vốn", "Lợi nhuận gộp", "Tỷ suất (%)"],
+    calculateProductReport(bills, productsMap).map((p) => [p.productCode, p.productName, p.category, p.unit, p.quantity, p.grossRevenue, p.totalDiscount, p.netRevenue, p.costPrice, p.grossProfit, p.grossProfitMarginPercent]),
     [12, 30, 18, 8, 10, 16, 12, 16, 12, 14, 10]));
 
   // 5. Nhóm hàng
   add("Nhóm hàng", reportSheet("DOANH THU THEO NHÓM HÀNG", info,
-    ["Nhóm", "Số lượng", "Doanh thu gộp", "Giảm giá", "Doanh thu thuần", "Giá vốn", "Lợi nhuận gộp", "Tỷ trọng (%)"],
-    calculateCategoryReport(bills, productsMap).map((c) => [c.category, c.quantity, c.grossRevenue, c.itemDiscount, c.netRevenue, c.costPrice, c.grossProfit, c.proportion ?? 0]),
+    ["Nhóm", "Số lượng", "Tổng doanh thu", "Giảm giá (món + đơn)", "Doanh thu thuần", "Giá vốn", "Lợi nhuận gộp", "Tỷ trọng (%)"],
+    calculateCategoryReport(bills, productsMap).map((c) => [c.category, c.quantity, c.grossRevenue, c.totalDiscount, c.netRevenue, c.costPrice, c.grossProfit, c.proportion ?? 0]),
     [22, 10, 16, 12, 16, 12, 14, 12]));
 
   // 6–8. Nhân viên
@@ -1711,11 +1714,11 @@ export function buildReportsWorkbook(input: ReportsWorkbookInput): XLSX.WorkBook
     ],
     [12, 26, 18, 8, 18]));
   add("NV x Món", reportSheet("NHÂN VIÊN ORDER × MÓN (ai bán món gì)", info,
-    ["Nhân viên order", "Mã món", "Tên món", "Nhóm", "Số lượng", "Doanh thu gộp", "Giảm giá", "Doanh thu thuần", "Số HĐ"],
+    ["Nhân viên order", "Mã món", "Tên món", "Nhóm", "Số lượng", "Tổng doanh thu", "Giảm giá (món + đơn)", "Doanh thu thuần", "Số HĐ"],
     staffItems.map((r) => [r.orderStaffName, r.productCode, r.productName, r.category, r.quantity, r.grossAmount, r.discountAmount, r.netAmount, r.billCount]),
     [24, 12, 30, 18, 10, 16, 12, 16, 8]));
   add("Chi tiết món đã bán", reportSheet("CHI TIẾT TỪNG MÓN ĐÃ BÁN", info,
-    ["Giờ gọi món", "Mã HĐ", "Bàn", "Mã món", "Tên món", "Tùy chọn", "Ghi chú", "Số lượng", "Đơn giá", "Giảm giá", "Thành tiền", "Người order món", "Người thu tiền", "Thanh toán", "Giờ thanh toán"],
+    ["Giờ gọi món", "Mã HĐ", "Bàn", "Mã món", "Tên món", "Tùy chọn", "Ghi chú", "Số lượng", "Đơn giá", "Giảm giá (món + đơn)", "Thành tiền", "Người order món", "Người thu tiền", "Thanh toán", "Giờ thanh toán"],
     sold.map((r) => [fmtTime(r.orderedAt), r.billCode, r.tableName, r.productCode, r.productName, r.options, r.note, r.quantity, r.unitPrice, r.discountAmount, r.netAmount, r.orderStaffName, r.cashierName, payLabel(r.paymentMethod), fmtTime(r.paidAt)]),
     [16, 18, 12, 12, 28, 26, 20, 9, 12, 12, 14, 22, 22, 16, 16]));
 
@@ -1731,7 +1734,7 @@ export function buildReportsWorkbook(input: ReportsWorkbookInput): XLSX.WorkBook
     [18, 12, 14, 16, 12, 12, 12, 12, 12, 16, 12, 22, 22, 22]));
 
   // 10. Khung giờ
-  add("Khung giờ", reportSheet("DOANH THU THEO KHUNG GIỜ", info, ["Khung giờ", "Số HĐ", "Doanh thu gộp", "Giảm giá", "Doanh thu thuần", "Tỷ trọng (%)"],
+  add("Khung giờ", reportSheet("DOANH THU THEO KHUNG GIỜ", info, ["Khung giờ", "Số HĐ", "Tổng doanh thu", "Giảm giá", "Doanh thu thuần", "Tỷ trọng (%)"],
     calculateHourlyReport(bills).filter((h) => h.billCount > 0).map((h) => [h.hourLabel, h.billCount, h.grossRevenue, h.totalDiscount, h.netRevenue, h.proportion ?? 0]),
     [14, 8, 16, 12, 16, 12]));
 

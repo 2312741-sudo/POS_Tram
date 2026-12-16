@@ -556,23 +556,30 @@ class ReportCalculator {
     final Map<String, _CatAccumulator> accMap = {};
 
     for (final b in paidBills) {
-      for (final it in b.items) {
+      // Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món theo tiền sau giảm món
+      final lines = splitBillLines(b.items, b.reportTotalDiscount, (it) {
+        final p = findProduct(it, productsMap);
+        return _lineParts(it, p, productsMap, toppingCosts, mainKey: '');
+      });
+      for (final line in lines) {
+        final it = line.item;
         final p = findProduct(it, productsMap);
         final mainCat = (p != null && p.category.isNotEmpty) ? p.category : 'Khác';
         // Topping tách riêng (nhóm "Topping" hoặc nhóm của món topping), không cộng vào nhóm món gốc
-        for (final part in _lineParts(it, p, productsMap, toppingCosts, mainKey: mainCat)) {
+        for (final part in line.parts) {
           final cat = part.isTopping ? part.category : mainCat;
           final acc = accMap.putIfAbsent(cat, () => _CatAccumulator(category: cat));
           acc.quantity += part.quantity;
           acc.grossRevenue += part.grossRevenue;
           acc.itemDiscount += part.itemDiscount;
+          acc.orderDiscount += part.orderDiscount;
           acc.costPrice += part.costPrice;
         }
       }
     }
 
     final list = accMap.values.map((a) {
-      final net = a.grossRevenue - a.itemDiscount;
+      final net = a.grossRevenue - a.itemDiscount - a.orderDiscount;
       final profit = net - a.costPrice;
       final margin = net == 0 ? 0.0 : ((profit / net) * 10000).round() / 100.0;
       return CategoryReportItem(
@@ -580,6 +587,7 @@ class ReportCalculator {
         quantity: a.quantity,
         grossRevenue: a.grossRevenue,
         itemDiscount: a.itemDiscount,
+        orderDiscount: a.orderDiscount,
         netRevenue: net,
         costPrice: a.costPrice,
         grossProfit: profit,
@@ -605,7 +613,13 @@ class ReportCalculator {
     final Map<String, _ProdAccumulator> accMap = {};
 
     for (final b in paidBills) {
-      for (final it in b.items) {
+      // Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món theo tiền sau giảm món
+      final lines = splitBillLines(b.items, b.reportTotalDiscount, (it) {
+        final p = findProduct(it, productsMap);
+        return _lineParts(it, p, productsMap, toppingCosts, mainKey: '');
+      });
+      for (final line in lines) {
+        final it = line.item;
         final p = findProduct(it, productsMap);
         final prodId = (p != null && p.id > 0)
             ? p.id
@@ -628,7 +642,7 @@ class ReportCalculator {
         ));
 
         // Topping tách thành dòng riêng (số bán + doanh thu), không cộng vào món gốc
-        for (final part in _lineParts(it, p, productsMap, toppingCosts, mainKey: accKey)) {
+        for (final part in line.parts) {
           final acc = part.isTopping
               ? accMap.putIfAbsent(productMergeKey(part.code, part.name), () => _ProdAccumulator(
                     productId: part.productId,
@@ -642,13 +656,14 @@ class ReportCalculator {
           acc.quantity += part.quantity;
           acc.grossRevenue += part.grossRevenue;
           acc.itemDiscount += part.itemDiscount;
+          acc.orderDiscount += part.orderDiscount;
           acc.costPrice += part.costPrice;
         }
       }
     }
 
     final list = accMap.values.map((a) {
-      final net = a.grossRevenue - a.itemDiscount;
+      final net = a.grossRevenue - a.itemDiscount - a.orderDiscount;
       final profit = net - a.costPrice;
       final margin = net == 0 ? 0.0 : ((profit / net) * 10000).round() / 100.0;
       return ProductReportItem(
@@ -661,6 +676,7 @@ class ReportCalculator {
         quantity: a.quantity,
         grossRevenue: a.grossRevenue,
         itemDiscount: a.itemDiscount,
+        orderDiscount: a.orderDiscount,
         netRevenue: net,
         costPrice: a.costPrice,
         grossProfit: profit,
@@ -691,8 +707,10 @@ class ReportCalculator {
       cashierMap[cUser]!.billCount += 1;
       cashierMap[cUser]!.netRevenue += b.finalAmount;
 
-      // Order staff per item
-      for (final it in b.items) {
+      // Order staff per item — doanh thu thuần đã trừ cả giảm giá đơn chia về món
+      final lines = splitBillLines(b.items, b.reportTotalDiscount, (it) => splitLineParts(it, mainKey: '', mainUnitCost: 0));
+      for (final line in lines) {
+        final it = line.item;
         final oUser = it.orderedBy.isNotEmpty ? it.orderedBy : b.staffUsername;
         final oName = it.orderedByName.isNotEmpty ? it.orderedByName : b.staffFullName;
         orderMap.putIfAbsent(oUser, () => _OrderStaffAccumulator(staffUsername: oUser, staffFullName: oName));
@@ -701,7 +719,7 @@ class ReportCalculator {
         final gross = it.unitPrice * it.quantity;
         oAcc.itemsCount += it.quantity;
         oAcc.grossRevenue += gross;
-        oAcc.netRevenue += (gross - it.lineDiscountTotal);
+        oAcc.netRevenue += line.parts.fold<int>(0, (s, p) => s + p.netRevenue);
       }
     }
 
@@ -1224,6 +1242,7 @@ class _CatAccumulator {
   int quantity = 0;
   int grossRevenue = 0;
   int itemDiscount = 0;
+  int orderDiscount = 0;
   int costPrice = 0;
 
   _CatAccumulator({required this.category});
@@ -1239,6 +1258,7 @@ class _ProdAccumulator {
   int quantity = 0;
   int grossRevenue = 0;
   int itemDiscount = 0;
+  int orderDiscount = 0;
   int costPrice = 0;
 
   _ProdAccumulator({

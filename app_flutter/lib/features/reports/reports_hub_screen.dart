@@ -674,17 +674,17 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
       case ReportKind.overview:
         return ['Chỉ số tài chính', 'Giá trị', 'Đơn vị tính'];
       case ReportKind.periodRevenue:
-        return ['Thời gian', 'Số hóa đơn', 'Doanh thu gộp', 'Giảm giá', 'Doanh thu thuần', 'Tiền mặt', 'Chuyển khoản', 'Thẻ / Ví', 'Tỷ trọng'];
+        return ['Thời gian', 'Số hóa đơn', 'Tổng doanh thu', 'Giảm giá', 'Doanh thu thuần', 'Tiền mặt', 'Chuyển khoản', 'Thẻ / Ví', 'Tỷ trọng'];
       case ReportKind.category:
-        return ['Nhóm hàng', 'Số lượng bán', 'Doanh thu gộp', 'Giảm giá', 'Doanh thu thuần', 'Giá vốn (COGS)', 'Lợi nhuận gộp', 'Tỷ suất LN'];
+        return ['Nhóm hàng', 'Số lượng bán', 'Tổng doanh thu', 'Giảm giá (món + đơn)', 'Doanh thu thuần', 'Giá vốn (COGS)', 'Lợi nhuận gộp', 'Tỷ suất LN'];
       case ReportKind.product:
-        return ['Mã món', 'Tên món', 'Nhóm', 'ĐVT', 'Đơn giá', 'Số lượng', 'Doanh thu gộp', 'Giảm giá', 'Doanh thu thuần', 'Giá vốn', 'Lợi nhuận gộp', 'Tỷ suất LN'];
+        return ['Mã món', 'Tên món', 'Nhóm', 'ĐVT', 'Đơn giá', 'Số lượng', 'Tổng doanh thu', 'Giảm giá (món + đơn)', 'Doanh thu thuần', 'Giá vốn', 'Lợi nhuận gộp', 'Tỷ suất LN'];
       case ReportKind.staff:
         return ['Nhân viên', 'Tài khoản', 'Số món / Đơn', 'Doanh thu nhận order', 'Doanh thu chốt thu ngân'];
       case ReportKind.hourly:
-        return ['Khung giờ', 'Số đơn', 'Doanh thu gộp', 'Tổng giảm giá', 'Tiền thuế VAT', 'Doanh thu thuần'];
+        return ['Khung giờ', 'Số đơn', 'Tổng doanh thu', 'Tổng giảm giá', 'Tiền thuế VAT', 'Doanh thu thuần'];
       case ReportKind.paymentMethods:
-        return ['Hình thức thanh toán', 'Số giao dịch', 'Doanh thu gộp', 'Giảm giá', 'Tiền VAT', 'Thực thu'];
+        return ['Hình thức thanh toán', 'Số giao dịch', 'Tổng doanh thu', 'Giảm giá', 'Tiền VAT', 'Thực thu'];
       case ReportKind.promotions:
         return ['Mã CT / Voucher', 'Tên chương trình', 'Loại hình', 'Lượt áp dụng', 'Số combo', 'Chi phí giảm giá'];
       case ReportKind.campaigns:
@@ -711,8 +711,8 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
       case ReportKind.overview:
         final o = ReportCalculator.calculateOverviewReport(bills, productsMap: _productsMap);
         return [
-          ['Doanh thu thuần (Net Revenue)', ReportExportService.formatCurrency(o.netRevenue), 'VND'],
-          ['Doanh thu gộp (Gross Revenue)', ReportExportService.formatCurrency(o.grossRevenue), 'VND'],
+          ['Doanh thu thuần (Net sale)', ReportExportService.formatCurrency(o.netRevenue), 'VND'],
+          ['Tổng doanh thu (Gross sale)', ReportExportService.formatCurrency(o.grossRevenue), 'VND'],
           ['Tổng chiết khấu & Giảm giá', ReportExportService.formatCurrency(o.totalDiscount), 'VND'],
           ['Tiền thuế GTGT (VAT)', ReportExportService.formatCurrency(o.vatTotal), 'VND'],
           ['Tổng giá vốn hàng bán (COGS)', ReportExportService.formatCurrency(o.totalCostPrice), 'VND'],
@@ -744,7 +744,7 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
           item.category,
           item.quantity,
           ReportExportService.formatCurrency(item.grossRevenue),
-          ReportExportService.formatCurrency(item.itemDiscount),
+          ReportExportService.formatCurrency(item.totalDiscount),
           ReportExportService.formatCurrency(item.netRevenue),
           ReportExportService.formatCurrency(item.costPrice),
           ReportExportService.formatCurrency(item.grossProfit),
@@ -776,7 +776,7 @@ class _ReportsHubScreenState extends State<ReportsHubScreen> {
           ReportExportService.formatCurrency(item.basePrice),
           item.quantity,
           ReportExportService.formatCurrency(item.grossRevenue),
-          ReportExportService.formatCurrency(item.itemDiscount),
+          ReportExportService.formatCurrency(item.totalDiscount),
           ReportExportService.formatCurrency(item.netRevenue),
           ReportExportService.formatCurrency(item.costPrice),
           ReportExportService.formatCurrency(item.grossProfit),

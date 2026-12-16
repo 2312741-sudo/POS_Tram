@@ -312,18 +312,27 @@ class PeriodRevenueItem {
 class CategoryReportItem {
   final String category;
   final int quantity;
+  /// Tổng doanh thu (Gross sale) — tiền hàng theo giá bán, trước mọi giảm giá
   final int grossRevenue;
+  /// Giảm giá trên món (giảm tay trên dòng món)
   final int itemDiscount;
+  /// Giảm giá đơn chia về món (giảm % / tiền cả hóa đơn, voucher, đổi điểm, khuyến mãi theo đơn)
+  final int orderDiscount;
+  /// Doanh thu thuần (Net sale) = Tổng doanh thu − Tổng giảm giá
   final int netRevenue;
   final int costPrice;
   final int grossProfit;
   final double grossProfitMarginPercent;
+
+  /// Tổng giảm giá = giảm giá món + giảm giá đơn
+  int get totalDiscount => itemDiscount + orderDiscount;
 
   const CategoryReportItem({
     required this.category,
     required this.quantity,
     required this.grossRevenue,
     required this.itemDiscount,
+    this.orderDiscount = 0,
     required this.netRevenue,
     required this.costPrice,
     required this.grossProfit,
@@ -335,6 +344,8 @@ class CategoryReportItem {
     'quantity': quantity,
     'grossRevenue': grossRevenue,
     'itemDiscount': itemDiscount,
+    'orderDiscount': orderDiscount,
+    'totalDiscount': totalDiscount,
     'netRevenue': netRevenue,
     'costPrice': costPrice,
     'grossProfit': grossProfit,
@@ -351,12 +362,20 @@ class ProductReportItem {
   final String unit;
   final int basePrice;
   final int quantity;
+  /// Tổng doanh thu (Gross sale) — tiền hàng theo giá bán, trước mọi giảm giá
   final int grossRevenue;
+  /// Giảm giá trên món (giảm tay trên dòng món)
   final int itemDiscount;
+  /// Giảm giá đơn chia về món (giảm % / tiền cả hóa đơn, voucher, đổi điểm, khuyến mãi theo đơn)
+  final int orderDiscount;
+  /// Doanh thu thuần (Net sale) = Tổng doanh thu − Tổng giảm giá
   final int netRevenue;
   final int costPrice;
   final int grossProfit;
   final double grossProfitMarginPercent;
+
+  /// Tổng giảm giá = giảm giá món + giảm giá đơn
+  int get totalDiscount => itemDiscount + orderDiscount;
 
   const ProductReportItem({
     required this.productId,
@@ -368,6 +387,7 @@ class ProductReportItem {
     required this.quantity,
     required this.grossRevenue,
     required this.itemDiscount,
+    this.orderDiscount = 0,
     required this.netRevenue,
     required this.costPrice,
     required this.grossProfit,
@@ -384,6 +404,8 @@ class ProductReportItem {
     'quantity': quantity,
     'grossRevenue': grossRevenue,
     'itemDiscount': itemDiscount,
+    'orderDiscount': orderDiscount,
+    'totalDiscount': totalDiscount,
     'netRevenue': netRevenue,
     'costPrice': costPrice,
     'grossProfit': grossProfit,

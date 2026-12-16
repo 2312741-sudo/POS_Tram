@@ -8,8 +8,11 @@
  *  - Mỗi topping = đơn giá topping × số lượng. Đơn giá: giá lưu trên dòng → giá món topping trong thực đơn (tra theo tên)
  *    → chia đều toppingPrice. Có toppingPrice thì các đơn giá được co giãn cho khớp đúng tổng đó.
  *  - Giảm giá cả dòng chia theo tỉ lệ tiền giữa món gốc và các topping (tổng không đổi).
+ *  - splitBillLines: thêm GIẢM GIÁ ĐƠN (giảm % / tiền cả hóa đơn, voucher, đổi điểm, khuyến mãi không ghi trên dòng)
+ *    chia về từng món theo tiền sau giảm món → Doanh thu thuần từng món = Tổng doanh thu − giảm giá món − giảm giá đơn,
+ *    và tổng các món khớp đúng doanh thu sau giảm giá của hóa đơn.
  */
-import { itemLineDiscount, type OrderItem } from "./reports";
+import { billReportTotalDiscount, extractBillItems, itemLineDiscount, type HistoryOrder, type OrderItem } from "./reports";
 
 export interface ToppingLookup {
   id?: string | number;
@@ -60,6 +63,49 @@ export function toppingEntries(it: OrderItem): { name: string; price?: number }[
     }
   }
   return out;
+}
+
+/** Phần món / topping của một hóa đơn đã chia giảm giá đơn */
+export interface BillLinePart extends LinePart {
+  /** Phần giảm giá cấp đơn chia cho phần này */
+  orderDiscount: number;
+  /** Tổng giảm giá = giảm giá món + giảm giá đơn */
+  discount: number;
+  /** Doanh thu thuần = tổng doanh thu − tổng giảm giá */
+  netRevenue: number;
+}
+
+/**
+ * Chia phần giảm giá của hóa đơn CHƯA nằm trên dòng món (= tổng giảm − giảm trên các dòng) về từng phần theo tiền
+ * sau giảm món. Không vượt tiền còn lại của các phần.
+ */
+export function allocateOrderDiscount(parts: { grossRevenue: number; itemDiscount: number }[], billTotalDiscount: number): number[] {
+  if (parts.length === 0) return [];
+  const remain = parts.map((p) => Math.max(0, num(p.grossRevenue) - num(p.itemDiscount)));
+  const room = remain.reduce((s, v) => s + v, 0);
+  const lineSum = parts.reduce((s, p) => s + num(p.itemDiscount), 0);
+  const extra = Math.min(Math.max(0, Math.round(num(billTotalDiscount) - lineSum)), room);
+  if (extra <= 0) return parts.map(() => 0);
+  return allocate(extra, remain);
+}
+
+/** Tách mọi dòng của hóa đơn thành món gốc + topping và chia giảm giá đơn về từng phần */
+export function splitBillLines(
+  bill: HistoryOrder,
+  lookupTopping?: (name: string) => ToppingLookup | undefined
+): { item: OrderItem; parts: BillLinePart[] }[] {
+  const lines = extractBillItems(bill).map((item) => ({ item, parts: splitLineParts(item, lookupTopping) }));
+  const flat = lines.flatMap((l) => l.parts);
+  const orderDisc = allocateOrderDiscount(flat, billReportTotalDiscount(bill));
+  let k = 0;
+  return lines.map(({ item, parts }) => ({
+    item,
+    parts: parts.map((p) => {
+      const orderDiscount = orderDisc[k++] ?? 0;
+      const discount = p.itemDiscount + orderDiscount;
+      return { ...p, orderDiscount, discount, netRevenue: Math.max(0, p.grossRevenue - discount) };
+    }),
+  }));
 }
 
 /** Chia [total] theo trọng số (làm tròn, phần dư dồn vào phần tử cuối) */

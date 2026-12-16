@@ -282,13 +282,15 @@ export default function EndOfDayReportPage() {
         const prod = productsMap[r.productName];
         e = {
           productId: key, productCode: r.productCode, productName: r.productName, category: r.category, unit: prod?.unit || "",
-          basePrice: 0, quantity: 0, grossRevenue: 0, itemDiscount: 0, netRevenue: 0, costPrice: 0, grossProfit: 0, grossProfitMarginPercent: 0,
+          basePrice: 0, quantity: 0, grossRevenue: 0, itemDiscount: 0, orderDiscount: 0, totalDiscount: 0, netRevenue: 0, costPrice: 0, grossProfit: 0, grossProfitMarginPercent: 0,
         };
         map.set(key, e);
       }
       e.quantity += r.quantity;
       e.grossRevenue += r.grossAmount;
-      e.itemDiscount += r.discountAmount;
+      e.itemDiscount += r.itemDiscount;
+      e.orderDiscount += r.orderDiscount;
+      e.totalDiscount += r.discountAmount;
       e.netRevenue += r.netAmount;
     }
     return Array.from(map.values()).map((e) => ({ ...e, basePrice: e.quantity > 0 ? Math.round(e.grossRevenue / e.quantity) : 0 }));

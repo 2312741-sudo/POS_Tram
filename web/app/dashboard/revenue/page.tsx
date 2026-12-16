@@ -604,7 +604,7 @@ export default function RevenuePage() {
               <tr style={{ borderBottom: "2px solid var(--border)", color: "var(--subtext)", background: "var(--surface-muted)" }}>
                 <th style={{ padding: "10px 12px" }}>Thời gian</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Số đơn</th>
-                <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu gộp</th>
+                <th style={{ padding: "10px 12px", textAlign: "right" }}>Tổng doanh thu</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Giảm giá</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Tiền thuế VAT</th>
                 <th style={{ padding: "10px 12px", textAlign: "right" }}>Doanh thu thuần</th>

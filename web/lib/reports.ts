@@ -1,4 +1,4 @@
-import { buildToppingLookup, splitLineParts, productMergeKey } from "./topping-split";
+import { buildToppingLookup, splitBillLines, productMergeKey } from "./topping-split";
 import { resolveProductCode } from "./product-code";
 import { businessDateOf, businessDayStartFor } from "./business-day";
 /**
@@ -250,8 +250,15 @@ export interface PeriodRevenueItem {
 export interface CategoryReportItem {
   category: string;
   quantity: number;
+  /** Tổng doanh thu (Gross sale) — tiền hàng theo giá bán, trước mọi giảm giá */
   grossRevenue: number;
+  /** Giảm giá trên món (giảm tay trên dòng món) */
   itemDiscount: number;
+  /** Giảm giá đơn chia về món (giảm % / tiền cả hóa đơn, voucher, đổi điểm, khuyến mãi theo đơn) */
+  orderDiscount: number;
+  /** Tổng giảm giá = giảm giá món + giảm giá đơn */
+  totalDiscount: number;
+  /** Doanh thu thuần (Net sale) = Tổng doanh thu − Tổng giảm giá */
   netRevenue: number;
   costPrice: number;
   grossProfit: number;
@@ -268,8 +275,15 @@ export interface ProductReportItem {
   unit: string;
   basePrice: number;
   quantity: number;
+  /** Tổng doanh thu (Gross sale) — tiền hàng theo giá bán, trước mọi giảm giá */
   grossRevenue: number;
+  /** Giảm giá trên món (giảm tay trên dòng món) */
   itemDiscount: number;
+  /** Giảm giá đơn chia về món (giảm % / tiền cả hóa đơn, voucher, đổi điểm, khuyến mãi theo đơn) */
+  orderDiscount: number;
+  /** Tổng giảm giá = giảm giá món + giảm giá đơn */
+  totalDiscount: number;
+  /** Doanh thu thuần (Net sale) = Tổng doanh thu − Tổng giảm giá */
   netRevenue: number;
   costPrice: number;
   grossProfit: number;
@@ -688,7 +702,7 @@ export function isRevenueBill(bill: HistoryOrder): boolean {
   return billStatusOf(bill) === "PAID";
 }
 
-/** Tạm tính (doanh thu gộp) của hóa đơn */
+/** Tạm tính (tổng doanh thu) của hóa đơn */
 export function billSubTotal(bill: HistoryOrder): number {
   if (bill.subTotal != null) return Number(bill.subTotal) || 0;
   const items = extractBillItems(bill);
@@ -729,6 +743,18 @@ export function billItemDiscount(bill: HistoryOrder): number {
 export function billTotalDiscount(bill: HistoryOrder): number {
   const v = bill.totalDiscount != null ? bill.totalDiscount : bill.discountAmount;
   return Math.max(0, Number(v || 0));
+}
+
+/**
+ * Tổng giảm giá dùng cho báo cáo theo món: totalDiscount / discountAmount; hóa đơn cũ thiếu cả hai thì cộng
+ * giảm trên dòng món + giảm giá đơn (billDiscounts / discounts) + đổi điểm (khớp Báo cáo tổng quan).
+ */
+export function billReportTotalDiscount(bill: HistoryOrder): number {
+  if (bill.totalDiscount != null || bill.discountAmount != null) return billTotalDiscount(bill);
+  const order = bill.billDiscounts != null
+    ? Number(bill.billDiscounts) || 0
+    : Array.isArray(bill.discounts) ? bill.discounts.reduce((s, d) => s + (Number(d.amount || 0) || 0), 0) : 0;
+  return billLineDiscount(bill) + Math.max(0, order) + Math.max(0, Number(bill.pointsDiscount || 0) || 0);
 }
 
 /** Giảm giá cấp ĐƠN (voucher / chiến dịch / điểm / thủ công) = tổng giảm − giảm theo món, không âm */
@@ -1005,15 +1031,15 @@ export function calculateCategoryReport(
     quantity: number;
     grossRevenue: number;
     itemDiscount: number;
+    orderDiscount: number;
     costPrice: number;
   }>();
 
   const lookupTopping = productsMap ? buildToppingLookup(Object.values(productsMap) as (ProductLookup & { name?: string })[]) : undefined;
 
   for (const b of paidBills) {
-    const items = extractBillItems(b);
-    for (const it of items) {
-      for (const part of splitLineParts(it, lookupTopping)) {
+    for (const { item: it, parts } of splitBillLines(b, lookupTopping)) {
+      for (const part of parts) {
         let category = part.category.trim();
         if (!part.isTopping && !category && productsMap) {
           const prod = findProductForLine(it, productsMap);
@@ -1022,12 +1048,13 @@ export function calculateCategoryReport(
         if (!category) category = "Khác";
 
         if (!catMap.has(category)) {
-          catMap.set(category, { category, quantity: 0, grossRevenue: 0, itemDiscount: 0, costPrice: 0 });
+          catMap.set(category, { category, quantity: 0, grossRevenue: 0, itemDiscount: 0, orderDiscount: 0, costPrice: 0 });
         }
         const entry = catMap.get(category)!;
         entry.quantity += part.quantity;
         entry.grossRevenue += part.grossRevenue;
         entry.itemDiscount += part.itemDiscount;
+        entry.orderDiscount += part.orderDiscount;
         entry.costPrice += part.costPrice;
       }
     }
@@ -1037,7 +1064,8 @@ export function calculateCategoryReport(
   let totalNetAll = 0;
 
   for (const e of catMap.values()) {
-    const netRevenue = e.grossRevenue - e.itemDiscount;
+    const totalDiscount = e.itemDiscount + e.orderDiscount;
+    const netRevenue = e.grossRevenue - totalDiscount;
     const grossProfit = netRevenue - e.costPrice;
     const grossProfitMarginPercent = netRevenue > 0 ? Number(((grossProfit / netRevenue) * 100).toFixed(2)) : 0;
     totalNetAll += netRevenue;
@@ -1047,6 +1075,8 @@ export function calculateCategoryReport(
       quantity: e.quantity,
       grossRevenue: e.grossRevenue,
       itemDiscount: e.itemDiscount,
+      orderDiscount: e.orderDiscount,
+      totalDiscount,
       netRevenue,
       costPrice: e.costPrice,
       grossProfit,
@@ -1083,6 +1113,7 @@ export function calculateProductReport(
     quantity: number;
     grossRevenue: number;
     itemDiscount: number;
+    orderDiscount: number;
     costPrice: number;
   }>();
 
@@ -1090,9 +1121,9 @@ export function calculateProductReport(
   const lookupTopping = productsMap ? buildToppingLookup(Object.values(productsMap) as (ProductLookup & { name?: string })[]) : undefined;
 
   for (const b of paidBills) {
-    const items = extractBillItems(b);
-    for (const it of items) {
-      for (const part of splitLineParts(it, lookupTopping)) {
+    // Giảm giá đơn (voucher, giảm % hóa đơn, đổi điểm…) chia về từng món theo tiền sau giảm món
+    for (const { item: it, parts } of splitBillLines(b, lookupTopping)) {
+      for (const part of parts) {
         let pId: number | string;
         let pCode: string;
         let basePrice: number;
@@ -1131,6 +1162,7 @@ export function calculateProductReport(
             quantity: 0,
             grossRevenue: 0,
             itemDiscount: 0,
+            orderDiscount: 0,
             costPrice: 0,
           });
         }
@@ -1143,6 +1175,7 @@ export function calculateProductReport(
         entry.quantity += part.quantity;
         entry.grossRevenue += part.grossRevenue;
         entry.itemDiscount += part.itemDiscount;
+        entry.orderDiscount += part.orderDiscount;
         entry.costPrice += part.costPrice;
       }
     }
@@ -1151,7 +1184,8 @@ export function calculateProductReport(
   const list: ProductReportItem[] = [];
 
   for (const e of prodMap.values()) {
-    const netRevenue = e.grossRevenue - e.itemDiscount;
+    const totalDiscount = e.itemDiscount + e.orderDiscount;
+    const netRevenue = e.grossRevenue - totalDiscount;
     const grossProfit = netRevenue - e.costPrice;
     const grossProfitMarginPercent = netRevenue > 0 ? Number(((grossProfit / netRevenue) * 100).toFixed(2)) : 0;
 
@@ -1165,6 +1199,8 @@ export function calculateProductReport(
       quantity: e.quantity,
       grossRevenue: e.grossRevenue,
       itemDiscount: e.itemDiscount,
+      orderDiscount: e.orderDiscount,
+      totalDiscount,
       netRevenue,
       costPrice: e.costPrice,
       grossProfit,
@@ -1188,10 +1224,8 @@ export function calculateStaffPerformance(bills: HistoryOrder[]): StaffPerforman
   const cashierStaffMap = new Map<string, StaffCashierPerformanceItem>();
 
   for (const b of paidBills) {
-    const items = extractBillItems(b);
-
-    // 1. Order Staff
-    for (const it of items) {
+    // 1. Order Staff — doanh thu thuần của món đã trừ cả giảm giá đơn chia về món
+    for (const { item: it, parts } of splitBillLines(b)) {
       const username = it.orderedBy || "unknown";
       const fullName = it.orderedByName || username;
       const key = username;
@@ -1209,7 +1243,7 @@ export function calculateStaffPerformance(bills: HistoryOrder[]): StaffPerforman
       const e = orderStaffMap.get(key)!;
       const qty = Number(it.quantity || 1);
       const gross = it.lineGrossAmount != null ? Number(it.lineGrossAmount) : (Number(it.price || 0) * qty);
-      const net = it.lineTotal != null ? Number(it.lineTotal) : (gross - itemLineDiscount(it));
+      const net = parts.reduce((s, p) => s + p.netRevenue, 0);
 
       e.itemsCount += qty;
       e.grossRevenue += gross;
