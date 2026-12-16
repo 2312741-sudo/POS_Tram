@@ -55,6 +55,7 @@ class _BillsTabState extends State<BillsTab> {
   String _paymentFilter = 'ALL'; // 'ALL', 'CASH', 'TRANSFER'
   String _zoneFilter = 'ALL'; // 'ALL', 'MANG_VE', or specific zone name
   String _tableFilter = 'ALL'; // 'ALL' or specific table name
+  String _cashierFilter = 'ALL'; // 'ALL' or tên nhân viên thu ngân (người cash đơn)
 
   void _applyActiveBillsFromSource() {
     if (_dateFilter == 'TODAY') {
@@ -257,6 +258,22 @@ class _BillsTabState extends State<BillsTab> {
     return set.toList()..sort();
   }
 
+  /// Nhân viên thu ngân (người cash / đóng đơn) của một hóa đơn.
+  static String _cashierOf(BillModel b) {
+    final full = b.staffFullName.trim();
+    return full.isNotEmpty ? full : b.staffUsername.trim();
+  }
+
+  List<String> get _availableCashiers {
+    final set = <String>{};
+    for (final b in _allBills) {
+      final name = _cashierOf(b);
+      if (name.isNotEmpty) set.add(name);
+    }
+    if (_cashierFilter != 'ALL') set.add(_cashierFilter);
+    return set.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  }
+
   List<BillModel> get _filteredBills {
     final now = BusinessDay.now(); // ngày kinh doanh
     final today = DateTime(now.year, now.month, now.day);
@@ -300,6 +317,9 @@ class _BillsTabState extends State<BillsTab> {
       if (_tableFilter != 'ALL') {
         if (b.tableName.toLowerCase() != _tableFilter.toLowerCase()) return false;
       }
+
+      // 3b. Cashier Filter (nhân viên cash đơn)
+      if (_cashierFilter != 'ALL' && _cashierOf(b) != _cashierFilter) return false;
 
       // 4. Payment Filter
       if (_paymentFilter == 'CASH') {
@@ -578,6 +598,10 @@ class _BillsTabState extends State<BillsTab> {
                             _buildPaymentChip('Tiền mặt', 'CASH'),
                             const SizedBox(width: 6),
                             _buildPaymentChip('VietQR', 'TRANSFER'),
+                            const SizedBox(width: 8),
+                            Container(width: 1, height: 16, color: context.tc.border),
+                            const SizedBox(width: 8),
+                            _buildCashierFilter(),
                           ],
                         ),
                       ),
@@ -729,6 +753,44 @@ class _BillsTabState extends State<BillsTab> {
             fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
             color: isSelected ? Colors.white : context.tc.textPrimary,
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCashierFilter() {
+    final active = _cashierFilter != 'ALL';
+    final fg = active ? Colors.white : context.tc.textPrimary;
+    return PopupMenuButton<String>(
+      tooltip: 'Lọc theo nhân viên thu ngân (người cash đơn)',
+      initialValue: _cashierFilter,
+      onSelected: (val) => setState(() => _cashierFilter = val),
+      itemBuilder: (context) => [
+        const PopupMenuItem(value: 'ALL', child: Text('Tất cả thu ngân')),
+        ..._availableCashiers.map((n) => PopupMenuItem(value: n, child: Text(n))),
+      ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? context.tc.primary : context.tc.cardElevated,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: active ? context.tc.primary : context.tc.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.userCheck, size: 14, color: fg),
+            const SizedBox(width: 4),
+            Text(
+              active ? 'Thu ngân: $_cashierFilter' : 'Thu ngân',
+              style: GoogleFonts.beVietnamPro(
+                fontSize: 12,
+                fontWeight: active ? FontWeight.bold : FontWeight.normal,
+                color: fg,
+              ),
+            ),
+            Icon(LucideIcons.chevronDown, size: 16, color: fg),
+          ],
         ),
       ),
     );

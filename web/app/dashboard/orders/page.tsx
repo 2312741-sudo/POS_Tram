@@ -60,6 +60,7 @@ export default function OrdersPage() {
   const [filterStatus, setFilterStatus] = useState("");
   const [filterZone, setFilterZone] = useState("");
   const [filterTable, setFilterTable] = useState("");
+  const [filterCashier, setFilterCashier] = useState("");
   const [page, setPage] = useState(1);
   const [selectedOrder, setSelectedOrder] = useState<HistoryOrder | null>(null);
 
@@ -114,6 +115,14 @@ export default function OrdersPage() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   }, [tables, rangeBills, filterZone]);
 
+  // Nhân viên thu ngân = người cash / đóng hóa đơn
+  const availableCashiers = useMemo(() => {
+    const set = new Set<string>();
+    rangeBills.forEach((h) => { const n = (h.cashierName || "").trim(); if (n) set.add(n); });
+    if (filterCashier) set.add(filterCashier);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
+  }, [rangeBills, filterCashier]);
+
   const filtered = useMemo(() => {
     // Ngày kinh doanh: lùi "bây giờ" và mốc hóa đơn theo giờ bắt đầu ngày của cửa hàng
     const cutoffMs = businessDayStartFor(currentStoreCode) * 60_000;
@@ -165,9 +174,11 @@ export default function OrdersPage() {
       const matchStatus =
         !filterStatus || (h.status || "PAID").toUpperCase() === filterStatus;
 
-      return matchSearch && matchDate && matchMethod && matchZone && matchTable && matchStatus;
+      const matchCashier = !filterCashier || (h.cashierName || "").trim() === filterCashier;
+
+      return matchSearch && matchDate && matchMethod && matchZone && matchTable && matchStatus && matchCashier;
     });
-  }, [rangeBills, search, datePreset, filterDate, filterMethod, filterStatus, filterZone, filterTable, currentStoreCode]);
+  }, [rangeBills, search, datePreset, filterDate, filterMethod, filterStatus, filterZone, filterTable, filterCashier, currentStoreCode]);
 
   // Aggregate stats: chỉ cộng tiền đơn đã thanh toán (đơn hủy vẫn hiển thị trong danh sách nhưng không tính doanh thu)
   const revenueBills = useMemo(() => filtered.filter((h) => isRevenueBill(h)), [filtered]);
@@ -489,6 +500,19 @@ export default function OrdersPage() {
 
           <select
             className="input-field"
+            value={filterCashier}
+            onChange={(e) => { setFilterCashier(e.target.value); setPage(1); }}
+            style={{ width: "auto", minWidth: "165px" }}
+            title="Lọc theo nhân viên thu ngân (người cash đơn)"
+          >
+            <option value="">Tất cả thu ngân</option>
+            {availableCashiers.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+
+          <select
+            className="input-field"
             value={filterStatus}
             onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
             style={{ width: "auto", minWidth: "165px" }}
@@ -497,8 +521,8 @@ export default function OrdersPage() {
             <option value="PAID">Hoàn thành</option>
             <option value="CANCELLED">Đã hủy</option>
           </select>
-          {(search || filterDate || filterMethod || filterStatus || filterZone || filterTable) && (
-            <button className="btn-secondary" onClick={() => { setSearch(""); setFilterDate(""); setFilterMethod(""); setFilterStatus(""); setFilterZone(""); setFilterTable(""); setPage(1); }}>
+          {(search || filterDate || filterMethod || filterStatus || filterZone || filterTable || filterCashier) && (
+            <button className="btn-secondary" onClick={() => { setSearch(""); setFilterDate(""); setFilterMethod(""); setFilterStatus(""); setFilterZone(""); setFilterTable(""); setFilterCashier(""); setPage(1); }}>
               Xóa lọc
             </button>
           )}
