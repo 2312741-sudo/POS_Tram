@@ -58,8 +58,31 @@ class ReportRepository {
     if (own != null && own.isOpen && (own.storeCode.isEmpty || own.storeCode == _currentStoreCode)) {
       _localOpenShift.save(own, id.uid);
     } else if (_optimisticOpenShift == null) {
+      // Danh sách chưa có ca đã nhớ (bản lưu tạm cũ trên máy, máy chủ chưa trả về) → chưa đủ căn cứ, giữ bản nhớ.
+      // Chỉ bỏ khi danh sách CÓ ca đó mà ca không còn mở (đã chốt ở máy khác…).
+      if (_rememberedShiftMissingFrom(list) != null) return;
       _localOpenShift.clear(storeCode: _currentStoreCode);
     }
+  }
+
+  /// Ca đang mở đã nhớ trên máy nếu [list] KHÔNG có ca đó mà vẫn nằm trong khoảng thời gian [list] bao phủ (danh sách là
+  /// bản lưu tạm cũ). Ca quá 36 giờ hoặc cũ hơn ca cũ nhất của danh sách đầy (100 ca) → không tin (null).
+  CashShiftModel? _rememberedShiftMissingFrom(List<CashShiftModel> list) {
+    final id = shiftIdentity;
+    final rem = _localOpenShift.shiftFor(uid: id.uid, storeCode: _currentStoreCode);
+    if (rem == null || list.any((s) => s.id == rem.id)) return null;
+    return rememberedShiftUsable(rem, list, nowMs: DateTime.now().millisecondsSinceEpoch) ? rem : null;
+  }
+
+  @visibleForTesting
+  static bool rememberedShiftUsable(CashShiftModel rem, List<CashShiftModel> list, {required int nowMs}) {
+    if (!rem.isOpen || list.any((s) => s.id == rem.id)) return false;
+    if (nowMs - rem.openedAt > 36 * 3600 * 1000) return false;
+    if (list.length >= 100) {
+      final oldest = list.map((s) => s.openedAt).reduce((a, b) => a < b ? a : b);
+      if (rem.openedAt < oldest) return false;
+    }
+    return true;
   }
 
   /// Ca ĐANG MỞ CỦA TÀI KHOẢN HIỆN TẠI (không bao giờ là ca của người khác).
@@ -76,10 +99,12 @@ class ReportRepository {
       return o;
     }
     // Chưa có danh sách ca từ máy chủ (vừa mở lại app) → dùng ca đang mở đã nhớ trên máy
-    if (_cachedCashShiftsList == null || _cachedCashShiftsStoreCode != _currentStoreCode) {
+    final list = _cachedCashShiftsList;
+    if (list == null || _cachedCashShiftsStoreCode != _currentStoreCode) {
       return _localOpenShift.shiftFor(uid: id.uid, storeCode: _currentStoreCode);
     }
-    return null;
+    // Danh sách là bản lưu tạm cũ chưa có ca đã nhớ → vẫn coi là đang trong ca (máy chủ trả về sẽ xác nhận / bỏ)
+    return _rememberedShiftMissingFrom(list);
   }
 
   /// Ca đang mở của tài khoản hiện tại trong một danh sách ca bất kỳ.
@@ -286,40 +311,56 @@ class ReportRepository {
       final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
       if (uid.isEmpty) return fallback;
       // Các cửa hàng tài khoản này thuộc về (userIndex do máy chủ ghi, chỉ đọc được của chính mình)
-      final idx = await _root.child('userIndex').child(uid).get().timeout(const Duration(seconds: 5));
+      final idx = await queryOnce(_root.child('userIndex').child(uid), timeout: const Duration(seconds: 6));
       final codes = <String>[];
       if (idx.exists && idx.value is Map) {
         (idx.value as Map).forEach((k, v) {
           if (v == true) codes.add(k.toString().toUpperCase());
         });
       }
-      if (codes.isEmpty && _currentStoreCode.isNotEmpty) {
-        codes.add(_currentStoreCode);
-      }
-      codes.sort();
-      final storeList = await Future.wait(codes.map((code) async {
+      final read = <String, StoreInfoModel?>{};
+      await Future.wait(codes.map((code) async {
         try {
-          final snap = await _root.child('stores').child(code).child('storeInfo').get().timeout(const Duration(seconds: 4));
-          if (snap.exists && snap.value is Map) {
-            return StoreInfoModel.fromMap(Map<dynamic, dynamic>.from(snap.value as Map), code);
-          }
-          final userSnap = await _root.child('stores').child(code).child('users').child(uid).get().timeout(const Duration(seconds: 2));
-          if (userSnap.exists && userSnap.value != null) {
-            return StoreInfoModel(storeCode: code, storeName: 'POS Trạm - $code');
-          }
+          final snap = await queryOnce(_root.child('stores').child(code).child('storeInfo'), timeout: const Duration(seconds: 6));
+          read[code] = snap.exists && snap.value is Map
+              ? StoreInfoModel.fromMap(Map<dynamic, dynamic>.from(snap.value as Map), code)
+              : StoreInfoModel(storeCode: code, storeName: 'POS Trạm - $code');
+        } on TimeoutException {
+          // Mạng chậm (vừa mở lại app…) → vẫn là cửa hàng của tài khoản, chỉ chưa có tên
+          read[code] = StoreInfoModel(storeCode: code, storeName: 'POS Trạm - $code');
         } catch (_) {
-          // Bị permission denied hoặc không thể truy cập -> loại bỏ cửa hàng này
+          read[code] = null; // bị từ chối (đã bị khóa ở cửa hàng đó) → bỏ
         }
-        return null;
       }));
-      final result = storeList.whereType<StoreInfoModel>().toList();
-      if (result.isNotEmpty && _currentStoreCode.isNotEmpty && !result.any((s) => s.storeCode == _currentStoreCode)) {
-        _onSwitchStore?.call(result.first.storeCode);
-      }
-      return result.isNotEmpty ? result : fallback;
+      return pickMyStores(codes, read, _currentStoreCode);
     } catch (_) {
       return fallback;
     }
+  }
+
+  /// Danh sách cửa hàng của tài khoản: theo userIndex ([codes]), bỏ cửa hàng bị từ chối đọc (read[code] == null),
+  /// LUÔN giữ cửa hàng đang mở. Không bao giờ tự đổi cửa hàng đang dùng — trước đây khi mở lại app mạng chậm, đọc tên
+  /// cửa hàng hiện tại quá 4 giây là app lặng lẽ chuyển dữ liệu sang cửa hàng khác (tiêu đề vẫn ghi cửa hàng cũ) → không
+  /// thấy ca đang mở, phải đổi cửa hàng qua lại mới hết.
+  @visibleForTesting
+  static List<StoreInfoModel> pickMyStores(List<String> codes, Map<String, StoreInfoModel?> read, String currentStoreCode) {
+    final cur = currentStoreCode.toUpperCase().trim();
+    final out = <String, StoreInfoModel>{};
+    for (final c in ([...codes]..sort())) {
+      final code = c.toUpperCase().trim();
+      if (code.isEmpty) continue;
+      final info = read[c] ?? read[code];
+      if (info != null) {
+        out[code] = info;
+      } else if (code == cur) {
+        out[code] = StoreInfoModel(storeCode: code, storeName: 'POS Trạm - $code');
+      }
+    }
+    if (cur.isNotEmpty && !out.containsKey(cur)) {
+      out[cur] = StoreInfoModel(storeCode: cur, storeName: 'POS Trạm - $cur');
+    }
+    final list = out.values.toList()..sort((a, b) => a.storeCode.compareTo(b.storeCode));
+    return list;
   }
 
   /// Chi nhánh tài khoản này được XEM BÁO CÁO — xét quyền theo vai trò Ở TỪNG chi nhánh (vd Quản lý TRAM01 nhưng chỉ
@@ -472,14 +513,18 @@ class ReportRepository {
     }
     _cachedCashShiftsStoreCode = _currentStoreCode;
     _underlyingCashShiftsSub?.cancel();
+    // Luồng của cửa hàng trước (đổi cửa hàng rồi vẫn chạy ngầm, widget cũ còn giữ) KHÔNG được ghi đè danh sách ca /
+    // bản nhớ ca đang mở của cửa hàng hiện tại — trước đây ghi đè làm mất ca đang mở sau khi đổi cửa hàng qua lại.
+    final code = _currentStoreCode;
+    bool live() => code == _currentStoreCode;
 
     final rawStream = cashShiftsRef.orderByChild('openedAt').limitToLast(100).onValue.map<List<CashShiftModel>>((event) {
-      if (!event.snapshot.exists || event.snapshot.value == null) {
-        _cachedCashShiftsList = <CashShiftModel>[];
-        return <CashShiftModel>[];
-      }
-      final list = _parseShifts(event.snapshot.value);
+      final list = (!event.snapshot.exists || event.snapshot.value == null)
+          ? <CashShiftModel>[]
+          : _parseShifts(event.snapshot.value);
+      if (!live()) return list; // luồng của cửa hàng trước: không đụng bộ nhớ ca hiện tại
       _cachedCashShiftsList = list;
+      _cachedCashShiftsStoreCode = code;
       if (list.any((s) => s.id == _optimisticOpenShift?.id)) _optimisticOpenShift = null;
       _syncLocalOpenShift();
       return list;
@@ -487,7 +532,7 @@ class ReportRepository {
 
     final broadcast = rawStream.asBroadcastStream();
     _underlyingCashShiftsSub = broadcast.listen((list) {
-      _cachedCashShiftsList = list;
+      if (live()) _cachedCashShiftsList = list;
     }, onError: (_) {});
 
     _cachedCashShiftsStream = Stream<List<CashShiftModel>>.multi((controller) {
@@ -567,14 +612,19 @@ class ReportRepository {
     if (!forceRefresh && cached != null && cached.isOpen) return cached;
     final id = shiftIdentity;
     try {
-      final snap = await queryOnce(cashShiftsRef.limitToLast(300), timeout: const Duration(seconds: 5));
-      if (!snap.exists || snap.value == null) return null;
-      final all = _parseShifts(snap.value);
+      final code = _currentStoreCode;
+      // settle: sự kiện đầu tiên đến ngay thường là bản lưu tạm trên máy → chờ thêm chút cho bản từ máy chủ
+      final snap = await queryOnce(cashShiftsRef.limitToLast(300),
+          timeout: const Duration(seconds: 5), settle: const Duration(milliseconds: 1200));
+      if (code != _currentStoreCode) return activeShiftCache; // đã đổi cửa hàng trong lúc đọc
+      final all = (!snap.exists || snap.value == null) ? <CashShiftModel>[] : _parseShifts(snap.value);
       // Cập nhật bản sao thô để activeShiftCache/lọc dùng được ngay
       _cachedCashShiftsList = all;
       _cachedCashShiftsStoreCode = _currentStoreCode;
       _syncLocalOpenShift();
-      return findOwnOpenShift(all, uid: id.uid, username: id.username);
+      final own = findOwnOpenShift(all, uid: id.uid, username: id.username);
+      if (own != null && own.storeCode.isNotEmpty && own.storeCode != _currentStoreCode) return null;
+      return own ?? activeShiftCache;
     } catch (_) {
       final c = activeShiftCache;
       return (c != null && c.isOpen) ? c : null;
