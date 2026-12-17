@@ -235,20 +235,24 @@ class _CashShiftDialogState extends State<CashShiftDialog> with SingleTickerProv
       initialCash: initial,
     );
 
+    final CashShiftModel opened;
     try {
-      await _fb.openCashShift(newShift);
+      opened = await _fb.openCashShift(newShift);
     } catch (e) {
       _showShiftError(e);
       return;
     }
     if (mounted) {
+      final resumed = opened.id != newShift.id;
       setState(() {
         _isSubmitting = false;
-        _currentShift = newShift;
+        _currentShift = opened;
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Đã mở ca $shiftCode thành công! Tiền két đầu ca: ${FormatUtils.vndComma(initial)}'),
+          content: Text(resumed
+              ? 'Bạn đang có ca ${opened.shiftCode} mở lúc ${DateFormat('HH:mm').format(DateTime.fromMillisecondsSinceEpoch(opened.openedAt))} — tiếp tục ca này (không mở ca mới).'
+              : 'Đã mở ca $shiftCode thành công! Tiền két đầu ca: ${FormatUtils.vndComma(initial)}'),
           backgroundColor: AppColors.success,
         ),
       );

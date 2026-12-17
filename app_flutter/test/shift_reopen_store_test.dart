@@ -52,4 +52,26 @@ void main() {
       expect(ReportRepository.rememberedShiftUsable(rem, full, nowMs: now), isFalse);
     });
   });
+
+  group('sameDayOpenShift — bấm "Mở ca" khi đang có ca mở cùng ngày → tiếp tục ca cũ', () {
+    // 10:00 ngày 16/12/2026 giờ VN
+    final base = DateTime.utc(2026, 12, 16, 3).millisecondsSinceEpoch;
+    CashShiftModel s(String id, int openedAt, {String status = 'OPEN', String uid = 'u1', String store = 'TRAM02'}) =>
+        CashShiftModel.fromMap({'storeCode': store, 'staffUid': uid, 'status': status, 'openedAt': openedAt}, id);
+    final fresh = s('NEW', base + 5 * 3600 * 1000);
+
+    test('có ca mở sáng nay → trả ca đó', () {
+      expect(ReportRepository.sameDayOpenShift([s('OLD', base)], fresh, 'TRAM02', 240)?.id, 'OLD');
+    });
+
+    test('ca hôm qua / đã chốt / của người khác / cửa hàng khác → không (mở ca mới như cũ)', () {
+      final list = [
+        s('Y', base - 24 * 3600 * 1000),
+        s('C', base, status: 'CLOSED'),
+        s('O', base, uid: 'u2'),
+        s('S', base, store: 'TRAM01'),
+      ];
+      expect(ReportRepository.sameDayOpenShift(list, fresh, 'TRAM02', 240), isNull);
+    });
+  });
 }

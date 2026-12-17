@@ -337,7 +337,13 @@ class _TableListScreenState extends State<TableListScreen> {
   Future<void> _checkInitialCashShift() async {
     if (_hasCheckedShift) return;
     _hasCheckedShift = true;
-    final shift = _fb.activeShiftCache ?? await _fb.getCurrentOpenShift();
+    var shift = _fb.activeShiftCache ?? await _fb.getCurrentOpenShift();
+    if (shift == null || !shift.isOpen) {
+      // Vừa mở lại app: dữ liệu trên máy có thể là bản cũ → chờ kết nối máy chủ rồi kiểm tra lại trước khi bắt mở ca
+      await _fb.awaitServerConnection();
+      if (!mounted) return;
+      shift = _fb.activeShiftCache ?? await _fb.getCurrentOpenShift(forceRefresh: true);
+    }
     if ((shift == null || !shift.isOpen) && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

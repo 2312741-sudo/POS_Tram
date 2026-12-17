@@ -724,7 +724,9 @@ class FirebaseService {
   Future<CashShiftModel?> getCurrentOpenShift({bool forceRefresh = false}) =>
       _reportRepo.getCurrentOpenShift(forceRefresh: forceRefresh);
 
-  Future<void> openCashShift(CashShiftModel shift) => _reportRepo.openCashShift(shift);
+  /// Trả về ca đang dùng (ca mới, hoặc ca đang mở cùng ngày đã có — xem ReportRepository.openCashShift)
+  Future<CashShiftModel> openCashShift(CashShiftModel shift) => _reportRepo.openCashShift(shift);
+  Future<bool> awaitServerConnection({Duration max = const Duration(seconds: 6)}) => _reportRepo.awaitServerConnection(max: max);
 
   Stream<List<BillModel>> storeBillsStream({String? storeCode, int? minSinceMs}) =>
       _reportRepo.storeBillsStream(storeCode: storeCode, minSinceMs: minSinceMs);

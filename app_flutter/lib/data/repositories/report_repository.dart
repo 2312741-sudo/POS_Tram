@@ -631,10 +631,21 @@ class ReportRepository {
     }
   }
 
-  Future<void> openCashShift(CashShiftModel shift) async {
+  /// Mở ca. Trả về ca đang dùng: chính [shift], hoặc ca ĐANG MỞ CÙNG NGÀY KINH DOANH của tài khoản ở cửa hàng này nếu đã
+  /// có (máy vừa mở lại chưa nhận ra ca → nhân viên bấm "Mở ca" lần nữa: tiếp tục ca cũ, KHÔNG đóng ca cũ / tách doanh số).
+  Future<CashShiftModel> openCashShift(CashShiftModel shift) async {
     final id = shiftIdentity;
     if (shift.staffUid.isEmpty || (id.uid.isNotEmpty && shift.staffUid != id.uid)) {
       throw Exception('Ca phải được mở bởi chính tài khoản đang đăng nhập');
+    }
+    final existing = await _findSameDayOwnOpenShift(shift);
+    if (existing != null) {
+      _optimisticOpenShift = existing;
+      _localOpenShift.save(existing, id.uid.isNotEmpty ? id.uid : existing.staffUid);
+      if (_cachedCashShiftsList != null) {
+        _cachedCashShiftsList = [existing, ..._cachedCashShiftsList!.where((s) => s.id != existing.id)];
+      }
+      return existing;
     }
     // Nhân viên xoay ca nhiều cửa hàng: phải chốt ca đang mở ở cửa hàng khác trước khi mở ca mới
     await _assertNoOpenShiftElsewhere(shift);
@@ -670,7 +681,39 @@ class ReportRepository {
       targetId: shift.shiftCode,
       details: 'Mở ca bán hàng ${shift.shiftCode}, tiền đầu ca: ${shift.initialCash}đ',
     ));
+    return shift;
   }
+
+  /// Ca đang mở của chính tài khoản ở cửa hàng hiện tại, mở trong CÙNG ngày kinh doanh với [shift] (đọc máy chủ, chờ
+  /// thêm bản từ máy chủ sau bản lưu tạm). Không đọc được → null (mở ca như thường).
+  Future<CashShiftModel?> _findSameDayOwnOpenShift(CashShiftModel shift) async {
+    try {
+      final snap = await queryOnce(cashShiftsRef.orderByChild('staffUid').equalTo(shift.staffUid),
+          timeout: const Duration(seconds: 4), settle: const Duration(milliseconds: 1200));
+      final list = snap.exists && snap.value != null ? _parseShifts(snap.value) : <CashShiftModel>[];
+      return sameDayOpenShift(list, shift, _currentStoreCode, BusinessDay.startMinutes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Ca đang mở của chủ [shift] ở [storeCode], cùng ngày kinh doanh với [shift] (mới nhất), khác [shift].
+  @visibleForTesting
+  static CashShiftModel? sameDayOpenShift(List<CashShiftModel> list, CashShiftModel shift, String storeCode, int dayStartMinutes) {
+    final day = BusinessDay.dateOf(shift.openedAt, dayStartMinutes);
+    CashShiftModel? best;
+    for (final s in list) {
+      if (s.id == shift.id || !s.isOpen) continue;
+      if (!shiftOwnedBy(s, uid: shift.staffUid, username: shift.staffUsername)) continue;
+      if (s.storeCode.isNotEmpty && storeCode.isNotEmpty && s.storeCode != storeCode) continue;
+      if (BusinessDay.dateOf(s.openedAt, dayStartMinutes) != day) continue;
+      if (best == null || s.openedAt > best.openedAt) best = s;
+    }
+    return best;
+  }
+
+  /// Chờ có kết nối máy chủ (tối đa [max]) — true nếu đã kết nối
+  Future<bool> awaitServerConnection({Duration max = const Duration(seconds: 6)}) => _awaitServerConnection(max: max);
 
   /// Ném lỗi nếu CHÍNH tài khoản đang có ca mở ở cửa hàng khác (đọc userIndex rồi cash_shifts theo staffUid).
   /// Mất mạng / không đọc được cửa hàng nào đó → bỏ qua (không chặn bán hàng).
